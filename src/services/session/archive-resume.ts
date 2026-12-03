@@ -6,6 +6,7 @@
  */
 
 import type { ArchiveMeta, ArchiveTaskPayload } from '../../domain/archive.js';
+import type { CallerIdentity } from '../../domain/identity.js';
 import type { SessionMessage } from '../../domain/session.js';
 import type { Uri } from '../../domain/uri.js';
 
@@ -38,6 +39,7 @@ export async function resumeArchive(
   ports: ArchivePorts,
   sessionUri: Uri,
   archiveUri: Uri,
+  identity?: CallerIdentity,
 ): Promise<CommitPhase1Result> {
   const archiveId = archiveUri.name;
   const existing = await ports.meta.readArchive(archiveUri);
@@ -84,6 +86,9 @@ export async function resumeArchive(
       archiveUri: archiveUri.toString(),
       archiveId,
       ...projectFields(projectId),
+      ...(identity === undefined
+        ? {}
+        : { identity: { subject: identity.subject, principals: [...identity.principals] } }),
     } satisfies ArchiveTaskPayload);
     taskId = task.id;
     await ports.meta.writeArchive(archiveUri, { ...ready, taskId });

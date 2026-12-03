@@ -30,6 +30,7 @@
  */
 
 import { ComemError, invalidArgument } from '../../domain/errors.js';
+import type { CallerIdentity } from '../../domain/identity.js';
 import type { Logger } from '../../domain/log.js';
 import { assertFieldTypes, assertMemoryIdentity, type MemoryTypeSchema } from '../../domain/memory-type.js';
 import { profileMemoryType } from '../../domain/memory-types/index.js';
@@ -375,6 +376,7 @@ export class MemoryService {
     schema: MemoryTypeSchema,
     query: string,
     topN: number,
+    identity?: CallerIdentity,
   ): Promise<readonly MemoryRecord[]> {
     const records = await prefetchMemories(
       this.#filesystem,
@@ -384,6 +386,7 @@ export class MemoryService {
       schema,
       query,
       topN,
+      identity,
       schema.type === 'entities' ? this.#entityCandidates?.(scopeUri, query, Math.max(5, topN)) : undefined,
     );
     if (schema.type !== 'entities') return records;

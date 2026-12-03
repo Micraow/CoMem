@@ -522,6 +522,20 @@ describe('totalMessageCount（账本时钟）', () => {
 });
 
 describe('commitPhase1', () => {
+  it('任务载荷冻结调用方身份，供阶段二预取求权', async () => {
+    const sessionUri = await service.create(Uri.parse(SCOPE_ROOT), AUTH_PRINCIPALS);
+    await service.addMessage(sessionUri, message('m1', '记得用严格模式'));
+    const identity = {
+      subject: 'user:alice',
+      principals: ['user:alice', 'group:dev', 'user:*'],
+    };
+
+    const result = await service.commitPhase1(sessionUri, { identity });
+    const task = tasks.claimable().find((item) => item.id === result.taskId);
+
+    expect(task?.payload).toMatchObject({ identity });
+  });
+
   it('六步落盘：messages.jsonl 在 .meta.json 之前写，phase1 从 preparing 到 ready，不写 .done', async () => {
     const sessionUri = await service.create(Uri.parse(SCOPE_ROOT), AUTH_PRINCIPALS);
     await service.addMessage(sessionUri, message('m1', '记得用严格模式'));

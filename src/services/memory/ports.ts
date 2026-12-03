@@ -76,8 +76,8 @@ export interface MemoryServicePorts {
    * 检索端口（§11.3 的预取）。
    *
    * `options` 是 `unknown`：`SearchService.find` 的 `FindOptions` 要求调用方身份与
-   * 展开后的 principals，而预取跑在后台任务里没有请求身份。装配方负责把它绑成
-   * 「某个 scope 下已授权的检索」。
+   * 展开后的 principals。调用方可以传 `{scopes, limit, subject, principals}`；省略
+   * 身份时装配方回落到服务图身份（后台自动提交没有请求身份）。
    */
   readonly search: {
     find(

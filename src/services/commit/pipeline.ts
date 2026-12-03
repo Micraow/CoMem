@@ -41,6 +41,7 @@ import type {
   CommitStepName,
   CommitStepSkipReason,
 } from '../../domain/archive.js';
+import type { CallerIdentity } from '../../domain/identity.js';
 import { isTerminalStepError } from '../../domain/archive.js';
 import { ComemError } from '../../domain/errors.js';
 import type { Logger } from '../../domain/log.js';
@@ -72,6 +73,11 @@ export interface StepContext {
   readonly archiveUri: Uri;
   readonly scopeUri: Uri;
   readonly projectScopeUri?: Uri;
+  /**
+   * 发起这次提交的调用方身份。旧任务或自动提交可能没有；步骤在预取时把它交给
+   * `MemoryService`，缺失时由装配方回落到服务图身份。
+   */
+  readonly identity?: CallerIdentity;
   readonly messages: readonly SessionMessage[];
   readonly meta: ArchiveMeta;
   readonly latestArchiveOverview: string | null;
@@ -189,7 +195,12 @@ export class CommitPipeline {
     this.#phase = options.phase ?? IDENTITY_PHASE;
   }
 
-  async run(archiveUri: Uri, scopeUri: Uri, projectScopeUri?: Uri): Promise<void> {
+  async run(
+    archiveUri: Uri,
+    scopeUri: Uri,
+    projectScopeUri?: Uri,
+    identity?: CallerIdentity,
+  ): Promise<void> {
     const [messages, initialMeta, latestArchiveOverview] = await Promise.all([
       this.#ports.readMessages(),
       this.#ports.readArchiveMeta(),
@@ -244,11 +255,16 @@ export class CommitPipeline {
       await this.#ports.writeArchiveMeta(meta);
     };
 
+    const identityField: { identity?: CallerIdentity } = {};
+    if (identity !== undefined) {
+      identityField.identity = identity;
+    }
     for (const step of this.#steps) {
       const context: StepContext = {
         archiveUri,
         scopeUri,
         projectScopeUri,
+        ...identityField,
         messages,
         meta,
         latestArchiveOverview,

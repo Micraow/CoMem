@@ -11,6 +11,7 @@ import { join } from 'node:path';
 
 import { ComemError, errorMessage } from '../../domain/errors.js';
 import { isRecord } from '../../domain/guards.js';
+import { parseCallerIdentity, type CallerIdentity } from '../../domain/identity.js';
 
 /** 数据库文件在数据根下的位置（§6.5 的 `_meta/comem.sqlite`）。 */
 export const META_DIRECTORY = '_meta';
@@ -51,6 +52,22 @@ export function readLimitOption(options: unknown): number | undefined {
   }
   const limit = options['limit'];
   return typeof limit === 'number' && Number.isInteger(limit) && limit > 0 ? limit : undefined;
+}
+
+/**
+ * `MemoryService.prefetch` 可以带调用方身份（`{subject, principals}`）。
+ *
+ * 传递的是**提交时冻结的已认证身份**，不是凭据本身；后台任务不能重新认证，只能
+ * 复用这一次请求的授权快照。形状不对时返回 `undefined`，由装配方回落到服务图身份。
+ */
+export function readIdentityOption(options: unknown): CallerIdentity | undefined {
+  if (!isRecord(options)) {
+    return undefined;
+  }
+  return parseCallerIdentity({
+    subject: options['subject'],
+    principals: options['principals'],
+  }) ?? undefined;
 }
 
 export function llmBaseUrlIsPlaceholder(baseUrl: string): boolean {

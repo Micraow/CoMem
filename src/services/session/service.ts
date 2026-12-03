@@ -11,6 +11,7 @@
  */
 
 import type { ArchiveMeta } from '../../domain/archive.js';
+import type { CallerIdentity } from '../../domain/identity.js';
 import type { Session, SessionMessage } from '../../domain/session.js';
 import { shouldAutoCommit as shouldAutoCommitPolicy } from '../../domain/session.js';
 import type { Uri } from '../../domain/uri.js';
@@ -201,10 +202,21 @@ export class SessionService {
     options: {
       readonly projectId?: string;
       readonly coarseFilter?: { readonly minChars: number };
+      /**
+       * 发起提交的调用方身份。HTTP / MCP 入口必须传；后台自动提交没有请求身份，
+       * 省略后阶段二回落到服务图身份。
+       */
+      readonly identity?: CallerIdentity;
     } = {},
   ): Promise<CommitPhase1Result> {
     return this.#locks.withLock(sessionUri, 'tree', () =>
-      commitPhase1(this.#archivePorts(), sessionUri, options.projectId, options.coarseFilter),
+      commitPhase1(
+        this.#archivePorts(),
+        sessionUri,
+        options.projectId,
+        options.coarseFilter,
+        options.identity,
+      ),
     );
   }
 

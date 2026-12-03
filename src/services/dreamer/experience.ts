@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { ComemError } from '../../domain/errors.js';
+import type { CallerIdentity } from '../../domain/identity.js';
 import type { Logger } from '../../domain/log.js';
 import type { MemoryTypeSchema } from '../../domain/memory-type.js';
 import { experiencesMemoryType } from '../../domain/memory-types/experiences.js';
@@ -81,6 +82,7 @@ export interface ExperiencePorts {
       schema: MemoryTypeSchema,
       query: string,
       topN: number,
+      identity?: CallerIdentity,
     ): Promise<readonly MemoryRecord[]>;
     read(uri: Uri): Promise<MemoryRecord | null>;
     upsertMemory(
@@ -168,8 +170,8 @@ export async function experienceContext(ports: ExperiencePorts, context: StepCon
   const filter = async (records: readonly MemoryRecord[]) => (await Promise.all(records.map(async (record) => await canUse(record.uri) ? [record] : []))).flat();
   const [catalog, existing, entities] = await Promise.all([
     ports.listCurrent(experienceScope, experiencesMemoryType),
-    ports.memory.prefetch(experienceScope, experiencesMemoryType, query, DEFAULT_PREFETCH_TOP_N),
-    ports.memory.prefetch(entityScope, entitiesMemoryType, query, DEFAULT_PREFETCH_TOP_N),
+    ports.memory.prefetch(experienceScope, experiencesMemoryType, query, DEFAULT_PREFETCH_TOP_N, context.identity),
+    ports.memory.prefetch(entityScope, entitiesMemoryType, query, DEFAULT_PREFETCH_TOP_N, context.identity),
   ]);
   return {
     catalog: (await filter(catalog)).map(toCatalogEntry),

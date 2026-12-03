@@ -397,6 +397,21 @@ describe('prefetch（§11.3）', () => {
     expect(records.map((record) => record.uri.toString())).toEqual([CODE_STYLE]);
   });
 
+  it('带调用方身份时把 subject / principals 原样传给检索端口', async () => {
+    await memory.prefetch(
+      Uri.parse(SCOPE),
+      preferencesMemoryType,
+      '代码风格',
+      5,
+      { subject: 'user:alice', principals: ['user:alice', 'group:dev', 'user:*'] },
+    );
+
+    expect(search.calls[0]?.options).toMatchObject({
+      subject: 'user:alice',
+      principals: ['user:alice', 'group:dev', 'user:*'],
+    });
+  });
+
   it('pending 记录不进预取结果（复核闸门）', async () => {
     const pendingUri = `${SCOPE}/memories/experiences/monorepo-migration.md`;
     search.hits = [{ uri: pendingUri, abstract: null, score: 1 }];

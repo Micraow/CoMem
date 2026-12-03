@@ -6,6 +6,7 @@
  */
 
 import type { ComemErrorCode } from './errors.js';
+import type { CallerIdentity } from './identity.js';
 import type { BatchOperation } from './merge-op.js';
 import { renderMessageText, type SessionMessage } from './session.js';
 
@@ -164,6 +165,14 @@ export interface ArchiveTaskPayload {
   readonly archiveId: string;
   /** 与归档元数据同源，后台任务只使用这个冻结值。 */
   readonly projectId?: string;
+  /**
+   * 发起阶段一提交的调用方身份，阶段二据此过滤预取与合并候选。
+   *
+   * 旧任务没有这个字段；缺失时装配方回落到服务图身份（与 2026-12 之前的行为
+   * 一致）。新任务必须写入，否则 `user:pengbo` 这类非 `server.subject` 的提交
+   * 在预取时会以 `user:local` 求权，ACL 过滤后恒为空。
+   */
+  readonly identity?: CallerIdentity;
 }
 
 /**

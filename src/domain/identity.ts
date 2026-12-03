@@ -26,6 +26,7 @@
 
 import { groupPrincipal, userPrincipal } from './acl.js';
 import { ComemError } from './errors.js';
+import { isRecord } from './guards.js';
 import { VERSION_DIRECTORY } from './node.js';
 import { RESERVED_SEGMENT_NAMES } from './uri.js';
 
@@ -85,6 +86,40 @@ export interface GroupMember {
 export interface Identity {
   readonly userId: string;
   readonly principals: readonly string[];
+}
+
+/**
+ * 一次操作的调用方身份（`subject` + 已展开的 `principals`）。
+ *
+ * 与 `RequestContext` 的区别只在是否携带凭据元数据：后台任务需要冻结「是谁发起的
+ * 这次提交」，但不需要、也不应该保存 token / API Key id。
+ */
+export interface CallerIdentity {
+  /** 恒为 `user:{uid}`。 */
+  readonly subject: string;
+  /** 展开后的主体集合：`[user:{uid}, ...group:{gid}, user:*]`。 */
+  readonly principals: readonly string[];
+}
+
+/** 解析 `{subject, principals}`；形状不对返回 `null`。 */
+export function parseCallerIdentity(value: unknown): CallerIdentity | null {
+  if (!isRecord(value)) {
+    return null;
+  }
+  const subject = value['subject'];
+  const principals = value['principals'];
+  if (typeof subject !== 'string' || !subject.startsWith('user:') || !Array.isArray(principals)) {
+    return null;
+  }
+  const strings = principals.filter((principal): principal is string => typeof principal === 'string');
+  if (
+    strings.length !== principals.length ||
+    strings.length === 0 ||
+    !strings.includes(subject)
+  ) {
+    return null;
+  }
+  return { subject, principals: strings };
 }
 
 /**

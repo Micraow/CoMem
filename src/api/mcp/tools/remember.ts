@@ -222,7 +222,9 @@ export const rememberTool: McpToolDefinition = {
       );
     }
 
-    const result = await context.session.commitPhase1(sessionUri);
+    const result = await context.session.commitPhase1(sessionUri, {
+      identity: { subject: context.subject, principals: context.principals },
+    });
 
     context.logger.info('MCP remember 已归档', {
       requestId: context.requestId,

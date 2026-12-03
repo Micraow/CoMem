@@ -31,6 +31,7 @@ import type { ZodType } from 'zod';
 
 import type { MemoryOperationsFile, SkippedMemoryOperation } from '../../../domain/archive.js';
 import { ComemError } from '../../../domain/errors.js';
+import type { CallerIdentity } from '../../../domain/identity.js';
 import type { LlmOptions, LlmPrompt } from '../../../domain/llm.js';
 import type { Logger } from '../../../domain/log.js';
 import { memoryContentOf } from '../../../domain/memory-type.js';
@@ -73,6 +74,7 @@ export interface MemoryExtractStepDeps {
       schema: MemoryTypeSchema,
       query: string,
       topN: number,
+      identity?: CallerIdentity,
     ): Promise<readonly MemoryRecord[]>;
   };
   readonly llm: {
@@ -497,6 +499,7 @@ export class MemoryExtractStep extends CommitStep {
         schema,
         query,
         this.#prefetchTopN,
+        context.identity,
       );
       for (const record of records) {
         pages.set(nextPageId, {

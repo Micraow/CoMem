@@ -475,6 +475,29 @@ describe('CommitRunner 端到端（§10.1 阶段二）', () => {
     await runner.stop();
   });
 
+  it('阶段二预取沿用阶段一冻结的调用方身份', async () => {
+    const prefetch = vi.spyOn(memory, 'prefetch');
+    const { runner } = createRunner([{ json: EXTRACT_RESPONSE }, DISTILL_RESPONSE]);
+    const sessionUri = await session.create(Uri.parse(SCOPE), AUTH_PRINCIPALS, { sessionId: 'sess_1' });
+    await session.addMessage(sessionUri, message('msg_1', '项目里不用 any。'));
+    await session.addMessage(sessionUri, message('msg_2', '需要收窄时用 unknown。', 'assistant'));
+    const identity = {
+      subject: 'user:alice',
+      principals: ['user:alice', 'group:dev', 'user:*'],
+    };
+
+    await session.commitPhase1(sessionUri, { identity });
+    await runner.tick();
+
+    expect(prefetch.mock.calls.some((call) => {
+      const passed = call[4];
+      return passed !== undefined &&
+        passed.subject === identity.subject &&
+        passed.principals.join('\0') === identity.principals.join('\0');
+    })).toBe(true);
+    await runner.stop();
+  });
+
   it('项目会话按类型分流：项目内容进 projects，个人偏好留在个人根', async () => {
     const sessionUri = await session.create(Uri.parse(SCOPE), AUTH_PRINCIPALS, {
       sessionId: 'sess_project',

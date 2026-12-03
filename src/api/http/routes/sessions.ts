@@ -218,7 +218,10 @@ export function createSessionRoutes(services: HttpRouteServices): HttpRouteGroup
           rawProjectId === undefined ? undefined : normalizeProjectId(rawProjectId);
         const sessionUri = sessionUriOf(scope, request.params.id);
         await authorizer.assert(sessionUri, WRITE, context.principals);
-        const result = await session.commitPhase1(sessionUri, { projectId });
+        const result = await session.commitPhase1(sessionUri, {
+          projectId,
+          identity: { subject: context.subject, principals: context.principals },
+        });
         return ok<SessionCommitResponse>({
           sessionUri: sessionUri.toString(),
           taskId: result.taskId,

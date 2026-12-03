@@ -30,7 +30,7 @@ import type { Foundation } from './foundation.js';
 import type { Models } from './models.js';
 import { FileResourceStorage } from './ports.js';
 import type { Retrieval } from './retrieval.js';
-import { readLimitOption, readScopesOption } from './support.js';
+import { readIdentityOption, readLimitOption, readScopesOption } from './support.js';
 import { retrievalConfigured } from '../../config/readiness.js';
 
 /** 记忆栈产物。`principals` 是调度器求权用的主体集合，与 API 请求同源。 */
@@ -95,9 +95,21 @@ export function createMemory(
       find: async (query, findOptions) => {
         const scopes = readScopesOption(findOptions, [subjectScope.toString()]);
         const limit = readLimitOption(findOptions) ?? 5;
+        const caller = readIdentityOption(findOptions);
         const hits = retrievalConfigured(config)
-          ? await search.find(query, { scopes, subject, principals, limit })
-          : await index.search({ text: query, scopes, principals, limit, asOf: new Date().toISOString() });
+          ? await search.find(query, {
+              scopes,
+              subject: caller?.subject ?? subject,
+              principals: caller?.principals ?? principals,
+              limit,
+            })
+          : await index.search({
+              text: query,
+              scopes,
+              principals: caller?.principals ?? principals,
+              limit,
+              asOf: new Date().toISOString(),
+            });
         return hits.map((hit) => ({
           uri: hit.uri,
           abstract: hit.abstract,

@@ -6,6 +6,7 @@
  */
 
 import type { Logger } from '../../domain/log.js';
+import type { CallerIdentity } from '../../domain/identity.js';
 import type { MemoryTypeSchema } from '../../domain/memory-type.js';
 import { isVersionFile } from '../../domain/node.js';
 import { Uri } from '../../domain/uri.js';
@@ -189,6 +190,7 @@ export async function prefetchMemories(
   schema: MemoryTypeSchema,
   query: string,
   topN: number,
+  identity?: CallerIdentity,
   entityUris: readonly string[] = [],
 ): Promise<readonly MemoryRecord[]> {
   const limit = Math.max(PREFETCH_MIN_LIMIT, topN);
@@ -203,7 +205,13 @@ export async function prefetchMemories(
   }
 
   const directory = scopeUri.child(...schema.directory.split('/')).toString();
-  const hits = await search.find(query, { scopes: [directory], limit });
+  const hits = await search.find(query, {
+    scopes: [directory],
+    limit,
+    ...(identity === undefined
+      ? {}
+      : { subject: identity.subject, principals: [...identity.principals] }),
+  });
 
   const records: MemoryRecord[] = [];
   for (const hit of [...entityUris.map((uri) => ({ uri })), ...hits].filter((hit, index, all) => all.findIndex((other) => other.uri === hit.uri) === index)) {

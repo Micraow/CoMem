@@ -35,6 +35,7 @@
 
 import type { TaskRow } from '../adapters/sqlite/task-repository.js';
 import type { ArchiveTaskPayload, CommitStepName } from '../domain/archive.js';
+import { parseCallerIdentity, type CallerIdentity } from '../domain/identity.js';
 import type { Logger } from '../domain/log.js';
 import { projectScopeOf } from '../domain/project.js';
 import { MILLISECONDS_PER_SECOND } from '../domain/time.js';
@@ -266,7 +267,7 @@ export class CommitRunner {
         await runWithCommitCallContext(
           payload.sessionUri,
           archiveUri,
-          () => pipeline.run(archiveUri, scopeUri, projectScopeUri),
+          () => pipeline.run(archiveUri, scopeUri, projectScopeUri, payload.identity),
         );
       })
       .catch((error: unknown) => {
@@ -307,6 +308,10 @@ function readArchivePayload(payload: unknown): ArchiveTaskPayload | null {
   const archiveUri = record['archiveUri'];
   const archiveId = record['archiveId'];
   const projectId = record['projectId'];
+  const identity = readCallerIdentity(record['identity']);
+  if (identity === null) {
+    return null;
+  }
   if (
     typeof sessionUri !== 'string' ||
     typeof archiveUri !== 'string' ||
@@ -317,12 +322,31 @@ function readArchivePayload(payload: unknown): ArchiveTaskPayload | null {
   if (projectId !== undefined && typeof projectId !== 'string') {
     return null;
   }
-  const result: ArchiveTaskPayload = {
+  let result: ArchiveTaskPayload = {
     sessionUri,
     archiveUri,
     archiveId,
   };
-  return projectId === undefined ? result : { ...result, projectId };
+  if (projectId !== undefined) {
+    result = { ...result, projectId };
+  }
+  if (identity !== undefined) {
+    result = { ...result, identity };
+  }
+  return result;
+}
+
+/**
+ * 解析并校验任务载荷里的调用方身份。
+ *
+ * 缺省（旧任务）返回 `undefined`；形状不对返回 `null`，让任务按坏载荷失败，而不是
+ * 把 `undefined` 当身份传给 ACL 求值。
+ */
+function readCallerIdentity(value: unknown): CallerIdentity | null | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  return parseCallerIdentity(value);
 }
 
 /**

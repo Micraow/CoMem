@@ -15,6 +15,7 @@
 import type { ArchiveMeta, ArchiveTaskPayload } from '../../domain/archive.js';
 import { isLowValueArchive } from '../../domain/archive.js';
 import { ComemError } from '../../domain/errors.js';
+import type { CallerIdentity } from '../../domain/identity.js';
 import type { Uri } from '../../domain/uri.js';
 
 import { recordArchivedMessages } from './archive-index.js';
@@ -48,6 +49,7 @@ export async function commitPhase1(
   sessionUri: Uri,
   requestedProjectId?: string,
   coarseFilter?: { readonly minChars: number },
+  identity?: CallerIdentity,
 ): Promise<CommitPhase1Result> {
   const initialMeta = await requireSession(ports.meta, sessionUri);
   const historyUri = historyOf(sessionUri, ports.archiveDirectoryName);
@@ -83,7 +85,7 @@ export async function commitPhase1(
   );
   if (interrupted !== null) {
     if (await ports.store.exists(messagesUri(interrupted))) {
-      return resumeArchive(ports, sessionUri, interrupted);
+      return resumeArchive(ports, sessionUri, interrupted, identity);
     }
     // 崩溃在步骤 1 与 2 之间：只有空目录，没有消息。删掉重新分配。
     await ports.store.remove(interrupted, { recursive: true });
@@ -158,6 +160,9 @@ export async function commitPhase1(
     archiveUri: archiveUri.toString(),
     archiveId,
     ...projectFields(session.projectId),
+    ...(identity === undefined
+      ? {}
+      : { identity: { subject: identity.subject, principals: [...identity.principals] } }),
   } satisfies ArchiveTaskPayload);
   await ports.meta.writeArchive(archiveUri, { ...ready, taskId: task.id });
 
