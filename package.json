@@ -25,6 +25,7 @@
     "start": "node dist/bootstrap/main.js",
     "dev:web": "pnpm --dir web dev",
     "reindex": "tsx src/commands/reindex.ts",
+    "organize:memory": "tsx scripts/organize-memories.ts",
     "password": "tsx src/commands/password.ts",
     "group:owner": "tsx src/commands/group-owner.ts",
     "eval": "tsx src/commands/eval.ts",

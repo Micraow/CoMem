@@ -1559,6 +1559,18 @@ pnpm reindex --config /etc/comem/config.yaml --data-dir /var/lib/comem
   成功后删除；中途失败回滚到旧维度。
 - **进度写 stderr，stdout 只有最后一行结果**，可以直接 `reindex > report.txt`。
 
+整理实体 / 案例页面的重复项（共享 alias、规范化同名、人工核对过的设备/服务器簇）：
+
+```bash
+pnpm organize:memory --scope comem://user/pengbo            # 默认 dry-run，只打印计划
+pnpm organize:memory --scope comem://user/pengbo --apply    # 写盘并重建 entities/cases 摘要
+```
+
+脚本会先把 `entities/` 与 `cases/` 整目录备份到 `<dataDir>/_meta/organize-backup-*`，
+再写 `manifest.json` 记录每组保留页、删除页和 alias。它不调用 LLM，正文按段落去重后
+追加；合并后会重定向旧 `entity_id` 引用并重建两个目录的摘要。**只在服务停止时运行**，
+避免与后台写入竞争；dry-run 不备份、不写盘、不重建摘要。
+
 停服后打包最稳（WAL 会被合并回主文件）：
 
 ```bash
