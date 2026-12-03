@@ -100,12 +100,12 @@ function errorOf(response: { readonly body: string }): Record<string, unknown> {
 
 function itemsOf(result: Record<string, unknown>): Map<string, Record<string, unknown>> {
   const items = result['items'] as Record<string, unknown>[];
-  expect(items).toHaveLength(86);
+  expect(items).toHaveLength(89);
   return new Map(items.map((item) => [item['path'] as string, item]));
 }
 
 describe('GET /api/v1/config', () => {
-  it('回全部 86 个叶子，密钥只有掩码', async () => {
+  it('回全部 89 个叶子，密钥只有掩码', async () => {
     const response = await inject({ method: 'GET', url: '/api/v1/config' });
     const result = resultOf(response);
     const items = itemsOf(result);

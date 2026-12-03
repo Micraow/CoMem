@@ -278,6 +278,14 @@ const configObjectSchema = z.object({
     .object({
       reviewRequired: z.array(z.string()).default(['experiences', 'rules']),
       /**
+       * 新写入的记忆直接置 `active`，跳过复核闸门。
+       *
+       * 默认 `false`：`reviewRequired` 里的类型仍然先落 `pending`，由用户确认。
+       * 批量导入历史会话时打开它，避免几千条记忆停在待复核、检索不到；导入结束后
+       * 应改回 `false`。只影响新写入，不改写已有 `pending` 记忆。
+       */
+      autoApprove: z.boolean().default(false),
+      /**
        * 用户画像的收敛预算（架构文档 §11.1）。
        *
        * 画像正文整段注入每次会话的开头，是每次请求的固定成本。超过 `maxChars` 时，
@@ -518,6 +526,19 @@ const configObjectSchema = z.object({
        * `0` = 不等（等价于 `--no-wait`）。
        */
       extractionTimeoutMs: z.number().int().nonnegative().default(1_800_000),
+      /**
+       * 导入期粗筛：没有有效用户输入、正文过短的会话只写占位摘要，不跑抽取与归纳。
+       *
+       * 默认关闭。打开后 `commitPhase1` 在写归档元数据时就把 `memory_extract` /
+       * `memory_merge` / `dreamer` 标为 `coarse_filtered`，阶段一只需一次模型调用
+       * （或零次，摘要也是占位的）。去重仍需导入脚本按内容摘要单独处理。
+       */
+      coarseFilter: z
+        .object({
+          enabled: z.boolean().default(false),
+          minChars: z.number().int().positive().default(500),
+        })
+        .prefault({}),
       /**
        * 源路径覆盖。空数组表示用各宿主的默认路径：
        *

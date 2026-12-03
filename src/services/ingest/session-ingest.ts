@@ -123,7 +123,16 @@ export async function ingestSessionAsync(
   if (writeCursors !== null) {
     if (sessionUri !== null) {
       // 一条会话导入完立刻提交：阶段一只落归档、建任务，记忆要等阶段二。
-      const commit = await requireWriter(ports.sessions).commitPhase1(sessionUri);
+      const coarse =
+        ports.coarseFilter?.enabled === true ? ports.coarseFilter : undefined;
+      const commitOptions: { coarseFilter?: { minChars: number } } = {};
+      if (coarse !== undefined) {
+        commitOptions.coarseFilter = { minChars: coarse.minChars };
+      }
+      const commit = await requireWriter(ports.sessions).commitPhase1(
+        sessionUri,
+        commitOptions,
+      );
       report.messages += written;
       if (created) {
         report.imported += 1;

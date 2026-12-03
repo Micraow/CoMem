@@ -7,6 +7,7 @@
 
 import type { ComemErrorCode } from './errors.js';
 import type { BatchOperation } from './merge-op.js';
+import { renderMessageText, type SessionMessage } from './session.js';
 
 /**
  * 归档阶段的状态（§10.1 的 `phase1.status`）。
@@ -78,12 +79,51 @@ export function isCommitStepName(value: unknown): value is CommitStepName {
 /**
  * 步骤被跳过的原因。
  *
- * 目前只有一种：`providers.llm.default.type` 是 `disabled`。与 `memory_diff.json`
+ * 生产路径是 `providers.llm.default.type` 是 `disabled`；导入脚本还会写
+ * `coarse_filtered`（会话没有有效用户输入或内容过短）、`content_filtered`
+ * （上游网关把整段提示词判为敏感内容并拒绝生成）与 `evidence_rejected`
+ * （多次重放后证据引用仍无法通过逐字校验）。与 `memory_diff.json`
  * 的 `skippedOperations[].reasonCode` 不是一回事——那是**操作**级的跳过（某条补丁
  * 没匹配上），这里是**步骤**级的跳过（这一步在本次部署里不可能执行，也不该阻塞
  * 归档完成）。
  */
-export type CommitStepSkipReason = 'llm_disabled' | 'llm_unconfigured';
+export type CommitStepSkipReason =
+  | 'llm_disabled'
+  | 'llm_unconfigured'
+  | 'coarse_filtered'
+  | 'content_filtered'
+  | 'evidence_rejected';
+
+/** 粗筛：没有有效用户输入，或正文短于这个字符数。 */
+const COARSE_FILTER_MIN_CHARS = 500;
+
+/** 只有寒暄、确认或测试意义的用户消息。 */
+const TRIVIAL_USER_TEXT =
+  /^(你好|您好|hi|hello|谢谢|感谢|好的|好|嗯|ok|继续|收到|在吗|测试|test|123)[。！!？?，,\s]*$/iu;
+
+/**
+ * 归档是否属于「没有长期价值」的粗筛范围。
+ *
+ * 判据只有三条：没有有效用户消息、正文总长小于 `minChars`、消息数不超过 2 且正文
+ * 不足 800 字符。内容去重需要跨归档状态，不在这里做；导入脚本在写元数据前单独查。
+ */
+export function isLowValueArchive(
+  messages: readonly SessionMessage[],
+  minChars: number = COARSE_FILTER_MIN_CHARS,
+): boolean {
+  const texts = messages.map((message) => renderMessageText(message));
+  const meaningfulUsers = messages
+    .map((message, index) => ({ role: message.role, text: (texts[index] ?? '').trim() }))
+    .filter(({ role, text }) => role === 'user' && text !== '' && !TRIVIAL_USER_TEXT.test(text));
+  if (meaningfulUsers.length === 0) {
+    return true;
+  }
+  const chars = texts.reduce((sum, text) => sum + text.length, 0);
+  if (chars < minChars) {
+    return true;
+  }
+  return messages.length <= 2 && chars < 800;
+}
 
 /** 没有执行、但归档仍然完成的步骤。 */
 export interface SkippedCommitStep {

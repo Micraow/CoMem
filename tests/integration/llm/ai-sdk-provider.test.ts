@@ -12,6 +12,7 @@ import type { Logger } from '../../../src/domain/log.js';
  */
 const mocks = vi.hoisted(() => {
   const generateText = vi.fn();
+  const streamText = vi.fn();
   const generateObject = vi.fn();
   const openaiModel = vi.fn((modelId: string) => ({ provider: 'openai-compatible', modelId }));
   const anthropicModel = vi.fn((modelId: string) => ({ provider: 'anthropic', modelId }));
@@ -21,6 +22,7 @@ const mocks = vi.hoisted(() => {
   const createAnthropic = vi.fn(() => Object.assign(anthropicModel, { chatModel: anthropicModel }));
   return {
     generateText,
+    streamText,
     generateObject,
     openaiModel,
     anthropicModel,
@@ -31,7 +33,12 @@ const mocks = vi.hoisted(() => {
 
 vi.mock('ai', async (importOriginal) => {
   const actual = await importOriginal<typeof import('ai')>();
-  return { ...actual, generateText: mocks.generateText, generateObject: mocks.generateObject };
+  return {
+    ...actual,
+    generateText: mocks.generateText,
+    streamText: mocks.streamText,
+    generateObject: mocks.generateObject,
+  };
 });
 
 vi.mock('@ai-sdk/openai-compatible', () => ({
@@ -97,9 +104,20 @@ function textResult(overrides: Record<string, unknown> = {}): Record<string, unk
   };
 }
 
+/** 把一次 `generateText` 结果包装成 `streamText` 的三个 promise。 */
+function mockStreamText(overrides: Record<string, unknown> = {}): void {
+  const result = textResult(overrides);
+  mocks.streamText.mockReturnValue({
+    text: Promise.resolve(result.text),
+    usage: Promise.resolve(result.usage),
+    finishReason: Promise.resolve(result.finishReason),
+  });
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.generateText.mockResolvedValue(textResult());
+  mockStreamText();
   mocks.generateObject.mockResolvedValue({ object: { ok: true } });
 });
 
@@ -144,12 +162,12 @@ describe('供应商选择', () => {
 });
 
 describe('complete', () => {
-  it('把 prompt 翻译成 generateText 参数，并禁用 SDK 内部重试', async () => {
+  it('把 prompt 翻译成 streamText 参数，并禁用 SDK 内部重试', async () => {
     const { provider } = createProvider();
 
     await provider.complete(PROMPT, { maxTokens: 128, temperature: 0.2 });
 
-    expect(mocks.generateText).toHaveBeenCalledWith(
+    expect(mocks.streamText).toHaveBeenCalledWith(
       expect.objectContaining({
         messages: [
           { role: 'user', content: '你好' },
@@ -169,7 +187,7 @@ describe('complete', () => {
 
     await provider.complete(PROMPT);
 
-    expect(mocks.generateText).toHaveBeenCalledWith(
+    expect(mocks.streamText).toHaveBeenCalledWith(
       expect.objectContaining({ maxOutputTokens: 2048 }),
     );
   });
@@ -180,7 +198,7 @@ describe('complete', () => {
     ['content-filter', 'refusal'],
   ])('finishReason %s 映射成 %s', async (sdkReason, expected) => {
     const { provider, logger } = createProvider();
-    mocks.generateText.mockResolvedValue(textResult({ finishReason: sdkReason }));
+    mockStreamText({ finishReason: sdkReason });
 
     const result = await provider.complete(PROMPT);
 
@@ -192,7 +210,7 @@ describe('complete', () => {
     '契约外的 finishReason %s 按 stop 处理并记 warn',
     async (sdkReason) => {
       const { provider, logger } = createProvider();
-      mocks.generateText.mockResolvedValue(textResult({ finishReason: sdkReason }));
+      mockStreamText({ finishReason: sdkReason });
 
       const result = await provider.complete(PROMPT);
 
@@ -204,9 +222,7 @@ describe('complete', () => {
 
   it('usage 取 inputTokens / outputTokens', async () => {
     const { provider } = createProvider();
-    mocks.generateText.mockResolvedValue(
-      textResult({ usage: { inputTokens: 11, outputTokens: 7 } }),
-    );
+    mockStreamText({ usage: { inputTokens: 11, outputTokens: 7 } });
 
     const result = await provider.complete(PROMPT);
 
@@ -215,9 +231,7 @@ describe('complete', () => {
 
   it('usage 兼容 promptTokens / completionTokens', async () => {
     const { provider } = createProvider();
-    mocks.generateText.mockResolvedValue(
-      textResult({ usage: { promptTokens: 3, completionTokens: 4 } }),
-    );
+    mockStreamText({ usage: { promptTokens: 3, completionTokens: 4 } });
 
     const result = await provider.complete(PROMPT);
 
@@ -227,13 +241,16 @@ describe('complete', () => {
   it('timeoutMs 只能收紧配置，不能放宽：配置 1 秒 + timeoutMs 12000 实际按 1000 超时', async () => {
     const { provider } = createProvider('openai-compatible', { timeoutSeconds: 1 });
     // 永远不返回，等超时定时器 abort。
-    mocks.generateText.mockImplementation(
-      ({ abortSignal }: { abortSignal: AbortSignal }) =>
-        new Promise((_resolve, reject) => {
+    mocks.streamText.mockImplementation(
+      ({ abortSignal }: { abortSignal: AbortSignal }) => ({
+        text: new Promise((_resolve, reject) => {
           abortSignal.addEventListener('abort', () => {
             reject(new DOMException('aborted', 'AbortError'));
           });
         }),
+        usage: Promise.resolve({ inputTokens: 1, outputTokens: 1 }),
+        finishReason: Promise.resolve('stop'),
+      }),
     );
 
     const startedAt = Date.now();
@@ -257,7 +274,7 @@ describe('complete', () => {
 
     await provider.complete(PROMPT, { abortSignal: controller.signal });
 
-    const call = mocks.generateText.mock.calls[0]?.[0] as { abortSignal: AbortSignal };
+    const call = mocks.streamText.mock.calls[0]?.[0] as { abortSignal: AbortSignal };
     expect(call.abortSignal).toBeInstanceOf(AbortSignal);
   });
 
@@ -268,9 +285,9 @@ describe('complete', () => {
       timeout: true,
       timeoutMs: 25,
     });
-    mocks.generateText.mockImplementation(
-      ({ abortSignal }: { abortSignal: AbortSignal }) =>
-        new Promise((_resolve, reject) => {
+    mocks.streamText.mockImplementation(
+      ({ abortSignal }: { abortSignal: AbortSignal }) => ({
+        text: new Promise((_resolve, reject) => {
           abortSignal.addEventListener(
             'abort',
             () => reject(new DOMException('aborted', 'AbortError')),
@@ -278,6 +295,9 @@ describe('complete', () => {
           );
           controller.abort(timeout);
         }),
+        usage: Promise.resolve({ inputTokens: 1, outputTokens: 1 }),
+        finishReason: Promise.resolve('stop'),
+      }),
     );
 
     const error = await provider
@@ -292,10 +312,10 @@ describe('completeJson', () => {
   it('OpenAI 兼容路径把 schema 写进 instructions，用文本调用后本地校验', async () => {
     const { provider } = createProvider();
     const schema = z.object({ ok: z.boolean() });
-    mocks.generateText.mockResolvedValue(textResult({
+    mockStreamText({
       text: '{"ok":true}',
       usage: { inputTokens: 2, outputTokens: 1 },
-    }));
+    });
 
     const value = await provider.completeJson(PROMPT, schema);
 
@@ -303,7 +323,7 @@ describe('completeJson', () => {
     expect(value.usage).toEqual({ promptTokens: 2, completionTokens: 1 });
     expect(value.finishReason).toBe('stop');
     expect(mocks.generateObject).not.toHaveBeenCalled();
-    expect(mocks.generateText).toHaveBeenCalledWith(
+    expect(mocks.streamText).toHaveBeenCalledWith(
       expect.objectContaining({
         maxRetries: 0,
         instructions: expect.stringContaining('"additionalProperties":false'),
@@ -311,15 +331,15 @@ describe('completeJson', () => {
       }),
     );
     expect(
-      (mocks.generateText.mock.calls[0]?.[0] as { instructions: string }).instructions,
+      (mocks.streamText.mock.calls[0]?.[0] as { instructions: string }).instructions,
     ).toContain('你是抽取器。');
   });
 
   it('OpenAI 兼容路径从代码块或说明文字中提取唯一 JSON 对象', async () => {
     const { provider } = createProvider();
-    mocks.generateText.mockResolvedValue(textResult({
+    mockStreamText({
       text: '结果如下：\n```json\n{"ok":true}\n```\n请查收。',
-    }));
+    });
 
     const value = await provider.completeJson(PROMPT, z.object({ ok: z.boolean() }));
 
@@ -328,7 +348,7 @@ describe('completeJson', () => {
 
   it('schema transform 无法转成 JSON Schema 时仍按提示词返回并执行本地转换', async () => {
     const { provider } = createProvider();
-    mocks.generateText.mockResolvedValue(textResult({ text: '{"value":" trimmed "}' }));
+    mockStreamText({ text: '{"value":" trimmed "}' });
     const schema = z.object({ value: z.string() }).transform(({ value }) => ({
       value: value.trim(),
     }));
@@ -337,7 +357,7 @@ describe('completeJson', () => {
 
     expect(value.value).toEqual({ value: 'trimmed' });
     expect(
-      (mocks.generateText.mock.calls[0]?.[0] as { instructions: string }).instructions,
+      (mocks.streamText.mock.calls[0]?.[0] as { instructions: string }).instructions,
     ).toContain('遵循系统提示词中已经声明的 JSON 结构');
   });
 
@@ -353,7 +373,7 @@ describe('completeJson', () => {
     const value = await provider.completeJson(PROMPT, schema);
 
     expect(value.value).toEqual({ ok: true });
-    expect(mocks.generateText).not.toHaveBeenCalled();
+    expect(mocks.streamText).not.toHaveBeenCalled();
     expect(mocks.generateObject).toHaveBeenCalledWith(
       expect.objectContaining({
         schema,
@@ -366,11 +386,11 @@ describe('completeJson', () => {
 
   it('OpenAI 兼容文本被截断时映射成 PROVIDER_UNAVAILABLE 并带 truncated 标记', async () => {
     const { provider } = createProvider();
-    mocks.generateText.mockResolvedValue(textResult({
+    mockStreamText({
       text: '{"ok":',
       usage: { inputTokens: 1, outputTokens: 1 },
       finishReason: 'length',
-    }));
+    });
 
     const error = await provider
       .completeJson(PROMPT, z.object({ ok: z.boolean() }))

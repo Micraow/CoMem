@@ -73,6 +73,7 @@ export class IngestService {
       extractionSkip: options.extractionSkip,
       extractionBatchSize,
       extractionTimeoutMs,
+      coarseFilter: options.coarseFilter,
     };
   }
 

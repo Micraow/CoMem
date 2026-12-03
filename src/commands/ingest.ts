@@ -594,6 +594,10 @@ async function runWithConfig(
       batchSize: config.ingest.batchSize,
       extractionBatchSize: config.ingest.extractionBatchSize,
       extractionTimeoutMs: config.ingest.extractionTimeoutMs,
+      coarseFilter: {
+        enabled: config.ingest.coarseFilter.enabled,
+        minChars: config.ingest.coarseFilter.minChars,
+      },
       ...(sessions === undefined ? {} : { sessions }),
       ...(cursors === undefined ? {} : { cursors }),
       ...(extraction === undefined ? {} : { extraction }),

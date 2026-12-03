@@ -15,6 +15,7 @@ import type { LlmConformanceSubject } from './llm-provider-suite.js';
 
 const mocks = vi.hoisted(() => {
   const generateText = vi.fn();
+  const streamText = vi.fn();
   const generateObject = vi.fn();
   const openaiModel = vi.fn((modelId: string) => ({ provider: 'openai-compatible', modelId }));
   const anthropicModel = vi.fn((modelId: string) => ({ provider: 'anthropic', modelId }));
@@ -24,6 +25,7 @@ const mocks = vi.hoisted(() => {
   const createAnthropic = vi.fn(() => Object.assign(anthropicModel, { chatModel: anthropicModel }));
   return {
     generateText,
+    streamText,
     generateObject,
     openaiModel,
     anthropicModel,
@@ -34,7 +36,12 @@ const mocks = vi.hoisted(() => {
 
 vi.mock('ai', async (importOriginal) => {
   const actual = await importOriginal<typeof import('ai')>();
-  return { ...actual, generateText: mocks.generateText, generateObject: mocks.generateObject };
+  return {
+    ...actual,
+    generateText: mocks.generateText,
+    streamText: mocks.streamText,
+    generateObject: mocks.generateObject,
+  };
 });
 
 vi.mock('@ai-sdk/openai-compatible', () => ({
@@ -78,6 +85,25 @@ function textResult(text = 'ok'): Record<string, unknown> {
   };
 }
 
+/** 把一次结果包装成 `streamText` 的三个 promise。 */
+function streamResult(text = 'ok'): Record<string, unknown> {
+  const result = textResult(text);
+  return {
+    text: Promise.resolve(result['text']),
+    usage: Promise.resolve(result['usage']),
+    finishReason: Promise.resolve(result['finishReason']),
+  };
+}
+
+/** `streamText` 的失败路径：只有 `text` 这个 promise 拒绝。 */
+function streamFailure(error: unknown): Record<string, unknown> {
+  return {
+    text: Promise.reject(error),
+    usage: Promise.resolve({ inputTokens: 0, outputTokens: 0 }),
+    finishReason: Promise.resolve('stop'),
+  };
+}
+
 function providerApiError(status: number): Error {
   return Object.assign(new Error(`HTTP ${String(status)}`), { statusCode: status });
 }
@@ -97,42 +123,46 @@ function hangUntilAbort({ abortSignal }: { abortSignal: AbortSignal }): Promise<
 const aiSdkSubject: LlmConformanceSubject = {
   name: 'AiSdkLlmProvider',
   create: () => {
-    mocks.generateText.mockResolvedValue(textResult());
+    mocks.streamText.mockReturnValue(streamResult());
     return chatProvider();
   },
   createJson: () => {
-    mocks.generateText.mockResolvedValue(textResult('{"ok":true}'));
+    mocks.streamText.mockReturnValue(streamResult('{"ok":true}'));
     return chatProvider();
   },
   failUnknown: () => {
-    mocks.generateText.mockRejectedValue(new Error('boom'));
+    mocks.streamText.mockReturnValue(streamFailure(new Error('boom')));
     return chatProvider().complete(CONFORMANCE_PROMPT);
   },
   failWithComem: (error) => {
-    mocks.generateText.mockRejectedValue(error);
+    mocks.streamText.mockReturnValue(streamFailure(error));
     return chatProvider().complete(CONFORMANCE_PROMPT);
   },
   failJsonSchema: () => {
-    mocks.generateText.mockResolvedValue(textResult('{"ok":"not-a-boolean"}'));
+    mocks.streamText.mockReturnValue(streamResult('{"ok":"not-a-boolean"}'));
     return chatProvider().completeJson(CONFORMANCE_PROMPT, CONFORMANCE_SCHEMA);
   },
   providerFailure: (failure) => {
     switch (failure.kind) {
       case 'status':
-        mocks.generateText.mockRejectedValue(providerApiError(failure.status));
+        mocks.streamText.mockReturnValue(streamFailure(providerApiError(failure.status)));
         break;
       case 'timeout':
-        mocks.generateText.mockImplementation(hangUntilAbort);
+        mocks.streamText.mockImplementation(({ abortSignal }) => ({
+          text: hangUntilAbort({ abortSignal }),
+          usage: Promise.resolve({ inputTokens: 0, outputTokens: 0 }),
+          finishReason: Promise.resolve('stop'),
+        }));
         return chatProvider().complete(CONFORMANCE_PROMPT, { timeoutMs: 5 });
       case 'network':
-        mocks.generateText.mockRejectedValue(new TypeError('fetch failed'));
+        mocks.streamText.mockReturnValue(streamFailure(new TypeError('fetch failed')));
         break;
       case 'unknown':
-        mocks.generateText.mockRejectedValue(new Error('boom'));
+        mocks.streamText.mockReturnValue(streamFailure(new Error('boom')));
         break;
       case 'comem':
-        mocks.generateText.mockRejectedValue(
-          new ComemError('RESOURCE_EXHAUSTED', PASS_THROUGH_MESSAGE),
+        mocks.streamText.mockReturnValue(
+          streamFailure(new ComemError('RESOURCE_EXHAUSTED', PASS_THROUGH_MESSAGE)),
         );
         break;
     }

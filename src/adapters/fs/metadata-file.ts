@@ -133,7 +133,11 @@ function isSkippedCommitStep(value: unknown): value is SkippedCommitStep {
   return (
     typeof step === 'string' &&
     isCommitStepName(step) &&
-    (value['reason'] === 'llm_disabled' || value['reason'] === 'llm_unconfigured')
+    (value['reason'] === 'llm_disabled' ||
+      value['reason'] === 'llm_unconfigured' ||
+      value['reason'] === 'coarse_filtered' ||
+      value['reason'] === 'content_filtered' ||
+      value['reason'] === 'evidence_rejected')
   );
 }
 

@@ -104,8 +104,8 @@ export class CommitRunner {
   #timer: NodeJS.Timeout | null = null;
   /** 当前这一轮正在跑的任务；`stop()` 要等它们收尾。 */
   readonly #inFlight = new Set<Promise<unknown>>();
-  /** 防止上一轮没跑完时重入：并发上限是「同时执行」，不是「每秒启动」。 */
-  #ticking = false;
+  /** 防止同一秒内重入认领。 */
+  #filling = false;
 
   constructor(options: CommitRunnerOptions) {
     this.#tasks = options.tasks;
@@ -121,7 +121,7 @@ export class CommitRunner {
       return;
     }
     this.#timer = setInterval(() => {
-      void this.#tick();
+      this.#fill();
     }, this.#intervalMs);
     this.#logger.info('提交执行器已启动。', {
       intervalSeconds: this.#intervalMs / MILLISECONDS_PER_SECOND,
@@ -148,31 +148,57 @@ export class CommitRunner {
     this.#logger.info('提交执行器已停止。');
   }
 
-  /** 跑一轮：认领可执行任务并并行执行。测试用 `await tick()` 拿确定点。 */
+  /**
+   * 跑一轮：补满空闲槽位，并等待**本轮新认领**的任务结束。
+   *
+   * 测试用 `await tick()` 拿确定点。已经在跑的任务不属于本轮，不在这里等待——
+   * 否则一个 4 分钟的长会话会把同一个 tick 里的其它短任务也拖住。
+   */
   async tick(): Promise<void> {
-    await this.#tick();
+    const before = new Set(this.#inFlight);
+    this.#fill();
+    const added = [...this.#inFlight].filter((promise) => !before.has(promise));
+    await Promise.allSettled(added);
   }
 
-  async #tick(): Promise<void> {
-    if (this.#ticking) {
-      // 上一轮还没跑完。不是错误：任务本来就要跑几秒，间隔 1 秒必然重叠。
+  /**
+   * 补满空闲槽位。不等待任务结束——这就是「并发上限是同时执行，不是每秒启动」。
+   *
+   * 旧实现每轮 `await Promise.all(claimable)`，一个 4 分钟的长会话会让同批的
+   * 其它 11 个槽位跑完后空转到它结束。现在每秒钟只补空位，短任务完成后的下一
+   * 秒就能接上新任务。
+   */
+  #fill(): void {
+    if (this.#filling) {
       return;
     }
-    this.#ticking = true;
+    this.#filling = true;
     try {
-      const claimable = this.#tasks.claimable(this.#concurrency);
-      if (claimable.length === 0) {
+      const slots = this.#concurrency - this.#inFlight.size;
+      if (slots <= 0) {
         return;
       }
-      await Promise.all(claimable.map((task) => this.#runOne(task)));
+      const claimable = this.#tasks.claimable(slots);
+      for (const task of claimable) {
+        const promise = this.#runOne(task)
+          .catch((error: unknown) => {
+            // 轮询本身失败不能让进程退出：下一轮还会再试。数据库被锁、任务表被改，
+            // 这些都会自愈；崩掉就再也不会重试。
+            this.#logger.error('提交执行器任务失败，下一轮重试。', {
+              error: error instanceof Error ? error.message : String(error),
+            });
+          })
+          .finally(() => {
+            this.#inFlight.delete(promise);
+          });
+        this.#inFlight.add(promise);
+      }
     } catch (error) {
-      // 轮询本身失败不能让进程退出：下一轮还会再试。数据库被锁、任务表被改，
-      // 这些都会自愈；崩掉就再也不会重试。
       this.#logger.error('提交执行器轮询失败，下一轮重试。', {
         error: error instanceof Error ? error.message : String(error),
       });
     } finally {
-      this.#ticking = false;
+      this.#filling = false;
     }
   }
 
@@ -250,12 +276,8 @@ export class CommitRunner {
           taskId: task.id,
           error: error instanceof Error ? error.message : String(error),
         });
-      })
-      .finally(() => {
-        this.#inFlight.delete(promise);
       });
 
-    this.#inFlight.add(promise);
     await promise;
   }
 

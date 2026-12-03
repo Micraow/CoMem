@@ -11,6 +11,7 @@ import { validateProfileBody } from '../../domain/profile-format.js';
 import { Uri } from '../../domain/uri.js';
 
 import type { ObservabilityDatabase } from './contracts.js';
+import { NOT_VERSION_FILE_ROW } from './queries.js';
 
 /**
  * 画像格式契约的自查结果（§11.1）。
@@ -78,6 +79,7 @@ export async function profileFormatHealth(
     .prepare(
       `SELECT uri FROM node
           WHERE memory_type = 'profile'
+            AND ${NOT_VERSION_FILE_ROW}
           ORDER BY uri
           LIMIT ?`,
     )

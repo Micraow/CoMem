@@ -714,6 +714,7 @@ async function createMemoryWorld(): Promise<MemoryWorld> {
     },
     search: { find: async () => [] },
     logger: worldLogger,
+    autoApprove: false,
   });
   return {
     dataDir,

@@ -145,6 +145,9 @@ const DEFAULT_STEP_ATTEMPTS = 1;
 const SKIP_REASON_LABELS: Readonly<Record<CommitStepSkipReason, string>> = {
   llm_disabled: 'providers.llm.default.type 是 disabled',
   llm_unconfigured: 'providers.llm.default 尚未配置真实供应商',
+  coarse_filtered: '会话内容过少或没有有效用户输入，按粗筛规则跳过',
+  content_filtered: '上游网关把整段提示词判为敏感内容，拒绝生成',
+  evidence_rejected: '多次重放后证据引用仍无法通过逐字校验',
 };
 
 /**

@@ -183,6 +183,7 @@ describe('缺陷 1：upsertMemory 的读在锁外', () => {
       locks,
       search: { find: async () => [] },
       logger,
+      autoApprove: false,
     });
     const scope = Uri.parse(SCOPE);
 

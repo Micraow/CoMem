@@ -419,6 +419,11 @@ export const SETTING_FIELDS = {
     control: 'list',
     hint: '每行一个类型；未列出的类型复核后直接生效。',
   },
+  'memory.autoApprove': {
+    label: '新记忆直接生效',
+    control: 'boolean',
+    hint: '批量导入时打开，跳过复核闸门；导入结束后关闭。',
+  },
   'memory.profile.maxChars': {
     label: '画像字数上限',
     control: 'number',
@@ -503,6 +508,8 @@ export const SETTING_FIELDS = {
   'ingest.batchSize': { label: '每批读取消息条数', control: 'number' },
   'ingest.extractionBatchSize': { label: '每批抽取会话数', control: 'number' },
   'ingest.extractionTimeoutMs': { label: '每批抽取超时（毫秒）', control: 'number' },
+  'ingest.coarseFilter.enabled': { label: '启用导入粗筛', control: 'boolean', hint: '没有有效用户输入或正文过短的会话只写占位摘要。' },
+  'ingest.coarseFilter.minChars': { label: '粗筛最小字符数', control: 'number' },
   'ingest.paths.claude-code': {
     label: 'Claude Code 对话目录',
     control: 'list',

@@ -233,7 +233,13 @@ beforeEach(async () => {
     remove: (uri) => store.remove(uri),
     list: (uri) => store.list(uri),
   };
-  memory = new MemoryService({ filesystem, locks, search: { find: async () => [] }, logger });
+  memory = new MemoryService({
+    filesystem,
+    locks,
+    search: { find: async () => [] },
+    logger,
+    autoApprove: false,
+  });
   memoryLink = new MemoryLinkService({
     repository: new MemoryLinkRepository({ db, logger }),
     logger,
@@ -1081,6 +1087,46 @@ describe('CommitRunner 的失败与收尾', () => {
     expect(createPipeline).toHaveBeenCalledTimes(2);
     expect(statuses()).toEqual(['done', 'done']);
     expect(maxConcurrent).toBe(1);
+
+    await runner.stop();
+  });
+
+  it('concurrency = 3 时同时跑满三个任务，完成后补位', async () => {
+    const created = Array.from({ length: 5 }, (_value, index) =>
+      tasks.create('archive', payload(`archive_00${String(index + 1)}`)),
+    );
+
+    let concurrent = 0;
+    let maxConcurrent = 0;
+
+    class TrackingStep extends CommitStep {
+      readonly name = 'archive_summary' as const;
+
+      async run(context: StepContext): Promise<void> {
+        concurrent += 1;
+        maxConcurrent = Math.max(maxConcurrent, concurrent);
+        await new Promise((resolve) => {
+          setTimeout(resolve, 20);
+        });
+        concurrent -= 1;
+        context.state.set('ran', context.archiveUri.toString());
+      }
+    }
+
+    const createPipeline = vi.fn(
+      (): CommitPipeline =>
+        new CommitPipeline({ steps: [new TrackingStep()], ports: createFakePorts(), logger }),
+    );
+    const runner = new CommitRunner({ tasks, createPipeline, logger, concurrency: 3 });
+
+    await runner.tick();
+    expect(createPipeline).toHaveBeenCalledTimes(3);
+    expect(maxConcurrent).toBe(3);
+    expect(created.filter((task) => taskStore.get(task.id)?.status === 'done')).toHaveLength(3);
+
+    await runner.tick();
+    expect(createPipeline).toHaveBeenCalledTimes(5);
+    expect(created.every((task) => taskStore.get(task.id)?.status === 'done')).toBe(true);
 
     await runner.stop();
   });

@@ -19,9 +19,9 @@ import { createAnthropic } from '@ai-sdk/anthropic';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import {
   generateObject,
-  generateText,
   JSONParseError,
   NoObjectGeneratedError,
+  streamText,
   TypeValidationError,
   type LanguageModel,
 } from 'ai';
@@ -133,6 +133,8 @@ const ERROR_MAP_OPTIONS: ProviderErrorMapOptions = {
   vendor: '模型供应商',
   invalidArgumentHint: '请检查模型名、maxTokens 与请求体格式',
   networkHint: '请检查网络',
+  // 召回压缩要区分「超时」与「网络不可达」；生成链路其余调用方不读这个字段。
+  markTimeout: true,
   classify: classifyJsonGenerationFailure,
 };
 
@@ -175,8 +177,11 @@ export class AiSdkLlmProvider implements LlmProvider {
 
   async complete(prompt: LlmPrompt, options?: LlmOptions): Promise<LlmResult> {
     const result = await this.run(
-      (abortSignal) =>
-        generateText({
+      async (abortSignal) => {
+        // 流式调用：本机网关的上游对非流式请求有 60 秒硬超时，长目录摘要
+        // 会在生成完成前被 504 包成 502。SSE 期间持续有数据，不会按
+        // “整包未返回”判超时。
+        const stream = streamText({
           model: this.model,
           ...(prompt.system === undefined ? {} : { instructions: prompt.system }),
           messages: [...prompt.messages],
@@ -185,7 +190,14 @@ export class AiSdkLlmProvider implements LlmProvider {
           // 重试在上层；SDK 的默认重试（2 次）会绕过「截断不重试」的判断。
           maxRetries: 0,
           abortSignal,
-        }),
+        });
+        const [text, usage, finishReason] = await Promise.all([
+          stream.text,
+          stream.usage,
+          stream.finishReason,
+        ]);
+        return { text, usage, finishReason };
+      },
       options,
     );
 

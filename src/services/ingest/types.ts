@@ -42,6 +42,11 @@ export interface IngestOptions {
   readonly extractionTimeoutMs?: number;
 }
 
+export interface IngestCoarseFilterOptions {
+  readonly enabled: boolean;
+  readonly minChars: number;
+}
+
 export interface IngestError {
   readonly locator: string;
   readonly message: string;
@@ -213,4 +218,6 @@ export interface IngestServiceOptions {
    * 默认 `DEFAULT_EXTRACTION_TIMEOUT_MS`（30 分钟）。来源见该常量的注释。
    */
   readonly extractionTimeoutMs?: number;
+  /** 导入期粗筛；省略等价于关闭。 */
+  readonly coarseFilter?: IngestCoarseFilterOptions;
 }

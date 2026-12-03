@@ -54,6 +54,13 @@ export interface MemoryServicePorts {
    * 不传就是「配置项存在但不生效」。
    */
   readonly reviewRequired?: readonly string[];
+  /**
+   * 新写入的记忆直接置 `active`，跳过复核闸门。
+   *
+   * 生产装配传 `config.memory.autoApprove`。只影响新写入；已有 `pending` 记忆仍需
+   * `approve`。批量导入时打开，导入结束后关闭。
+   */
+  readonly autoApprove: boolean;
   readonly filesystem: {
     /** 原样返回文件内容（含 frontmatter）。文件不存在时抛 `NOT_FOUND`。 */
     read(uri: Uri): Promise<{ readonly text: string }>;

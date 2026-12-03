@@ -107,6 +107,7 @@ function expectedDefaults(dataDir: string): unknown {
     },
     memory: {
       reviewRequired: ['experiences', 'rules'],
+      autoApprove: false,
       profile: { maxChars: 1000 },
       workingMemory: { enabled: false },
       ttl: { defaultDays: 0, sweepBatchSize: 100, retentionDays: 0 },
@@ -128,6 +129,7 @@ function expectedDefaults(dataDir: string): unknown {
       batchSize: 100,
       extractionBatchSize: 20,
       extractionTimeoutMs: 1_800_000,
+      coarseFilter: { enabled: false, minChars: 500 },
       paths: { 'claude-code': [], codex: [], deepseek: [], qwen: [] },
     },
   };

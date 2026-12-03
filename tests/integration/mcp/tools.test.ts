@@ -274,6 +274,7 @@ async function createHarness(options: HarnessOptions = {}): Promise<Harness> {
     locks,
     search: { find: async () => [] },
     logger,
+    autoApprove: false,
   });
   const resource = new ResourceService({
     store,

@@ -141,6 +141,8 @@ export class MemoryService {
   readonly #logger: Logger;
   /** 需要复核的记忆类型。来自 `memory.reviewRequired`，不是写死的。 */
   readonly #reviewRequired: ReadonlySet<string>;
+  /** 新写入直接置 `active`。来自 `memory.autoApprove`。 */
+  readonly #autoApprove: boolean;
   readonly #forgetBarriers: MemoryServicePorts['forgetBarriers'];
   readonly #entityCandidates: MemoryServicePorts['entityCandidates'];
 
@@ -150,6 +152,7 @@ export class MemoryService {
     this.#search = ports.search;
     this.#logger = ports.logger;
     this.#reviewRequired = new Set(ports.reviewRequired ?? DEFAULT_REVIEW_REQUIRED);
+    this.#autoApprove = ports.autoApprove;
     this.#forgetBarriers = ports.forgetBarriers;
     this.#entityCandidates = ports.entityCandidates;
   }
@@ -265,7 +268,11 @@ export class MemoryService {
         if (schema.fields.some((field) => field.name === UPDATED_AT_FIELD)) {
           fields[UPDATED_AT_FIELD] = now;
         }
-        const status: MemoryStatus = (target.reviewRequired === true || this.#reviewRequired.has(schema.type)) ? 'pending' : 'active';
+        const status: MemoryStatus = this.#autoApprove
+          ? 'active'
+          : (target.reviewRequired === true || this.#reviewRequired.has(schema.type))
+            ? 'pending'
+            : 'active';
         // 溯源只在**真的写盘**时追加：合并循环里所有字段操作都失败时（`next === null`）
         // 这条记忆没有因为这次归档改变，给它记上一笔归档来源是错的。
         const sources = appendSources(

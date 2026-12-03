@@ -74,8 +74,8 @@ function itemOf(path: string, overrides: Partial<ConfigItemView> = {}): ConfigIt
 
 describe('配置项清单', () => {
   it('配置叶子都有中文标签与控件，标签位不出现裸路径', () => {
-    expect(view.items).toHaveLength(86);
-    expect(Object.keys(SETTING_FIELDS)).toHaveLength(86);
+    expect(view.items).toHaveLength(89);
+    expect(Object.keys(SETTING_FIELDS)).toHaveLength(89);
 
     const controls = new Set(['text', 'number', 'boolean', 'select', 'secret', 'list']);
     for (const item of view.items) {
@@ -117,7 +117,7 @@ describe('分组', () => {
       '摘要',
       '权限',
     ]);
-    expect(groups.flatMap((group) => group.items)).toHaveLength(86);
+    expect(groups.flatMap((group) => group.items)).toHaveLength(89);
   });
 
   it('模型 / 向量 / 重排三组的中文名与路径一一对应', () => {

@@ -198,10 +198,13 @@ export class SessionService {
   /** 阶段一（§10.1）。**全程持 `TREE` 锁**；六步顺序见 `archive.ts`。 */
   async commitPhase1(
     sessionUri: Uri,
-    options: { readonly projectId?: string } = {},
+    options: {
+      readonly projectId?: string;
+      readonly coarseFilter?: { readonly minChars: number };
+    } = {},
   ): Promise<CommitPhase1Result> {
     return this.#locks.withLock(sessionUri, 'tree', () =>
-      commitPhase1(this.#archivePorts(), sessionUri, options.projectId),
+      commitPhase1(this.#archivePorts(), sessionUri, options.projectId, options.coarseFilter),
     );
   }
 

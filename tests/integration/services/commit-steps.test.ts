@@ -114,6 +114,7 @@ function createMemoryService(
     locks,
     search: { find },
     logger,
+    autoApprove: false,
   });
 }
 
@@ -302,6 +303,37 @@ describe('实体抽取产物', () => {
 });
 
 describe('ArchiveSummaryStep', () => {
+  it('粗筛归档写占位摘要，不调用模型', async () => {
+    const regenerate = vi.fn<(rootUri: Uri) => Promise<string[]>>(async () => [ARCHIVE]);
+    const replace = vi.fn<
+      (directoryUri: Uri, summary: DirectorySummary) => Promise<'changed' | 'unchanged'>
+    >(async () => 'changed');
+    const generate = vi.fn();
+    const step = new ArchiveSummaryStep({
+      summary: { regenerate, replace },
+      llm: { generate },
+      workingMemory: { enabled: false },
+      logger,
+    });
+    const meta: ArchiveMeta = {
+      ...createMeta(),
+      skippedSteps: [{ step: 'memory_extract', reason: 'coarse_filtered' }],
+    };
+
+    await step.run(
+      createContext({
+        meta,
+        messages: [message('m1', 'user', [{ kind: 'text', text: '你好' }])],
+      }),
+    );
+
+    expect(generate).not.toHaveBeenCalled();
+    expect(regenerate).not.toHaveBeenCalled();
+    expect(replace).toHaveBeenCalledOnce();
+    expect(replace.mock.calls[0]?.[1].abstract).toContain('粗筛');
+    expect(replace.mock.calls[0]?.[1].degraded).toBe(false);
+  });
+
   it('工作记忆关闭时只重建一次归档摘要，并由摘要服务读取受控 JSONL', async () => {
     const regenerate = vi.fn<(rootUri: Uri) => Promise<string[]>>(async () => [ARCHIVE]);
     const replace = vi.fn<(directoryUri: Uri, summary: DirectorySummary) => Promise<'changed' | 'unchanged'>>(

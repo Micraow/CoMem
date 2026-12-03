@@ -173,6 +173,7 @@ async function createHarness(): Promise<Harness> {
     // 预取只是「写之前先看看有没有重复」，这条链路不依赖它。
     search: { find: async () => [] },
     logger,
+    autoApprove: false,
   });
 
   const reconcile = new ReconcileService({ store, index, acl, nodes, log: reconcileLog, logger });

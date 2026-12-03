@@ -306,6 +306,7 @@ function createMemoryService(store: ContentStore): MemoryService {
       find: async () => [],
     },
     logger,
+    autoApprove: false,
   });
 }
 

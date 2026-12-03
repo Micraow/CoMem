@@ -12,6 +12,7 @@ import type { LogSource } from '../../ingest/source.js';
 
 import type {
   ExtractionRunner,
+  IngestCoarseFilterOptions,
   IngestExtractionSkipReason,
   IngestServiceOptions,
 } from './types.js';
@@ -29,6 +30,7 @@ export interface IngestPorts {
   readonly extractionSkip: IngestExtractionSkipReason | undefined;
   readonly extractionBatchSize: number;
   readonly extractionTimeoutMs: number;
+  readonly coarseFilter: IngestCoarseFilterOptions | undefined;
 }
 
 export function requireWriter(

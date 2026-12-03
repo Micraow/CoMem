@@ -22,6 +22,16 @@ import type { ObservabilityDatabase } from './contracts.js';
  */
 export const NODE_SELF_ROW = "NOT (kind = 'directory' AND level = 'L1')";
 
+/**
+ * 节点不在记忆版本快照目录（`.history`）之下。
+ *
+ * 与 `adapters/sqlite/version-path.ts` 的 `notVersionFileSql()` 同一个不变量：版本
+ * 快照是旧值，不是活记忆。健康检查读正文时不能把它们当成当前画像来判格式。
+ */
+export const NOT_VERSION_FILE_ROW =
+  "uri NOT GLOB '*/memories/.history' AND uri NOT GLOB '*/memories/.history/*'" +
+  " AND uri NOT GLOB '*/memories/*/.history' AND uri NOT GLOB '*/memories/*/.history/*'";
+
 /** 单行聚合查询。列名固定 `total`，与 `node-repository` / `task-repository` 一致。 */
 export function countRows(
   db: ObservabilityDatabase,

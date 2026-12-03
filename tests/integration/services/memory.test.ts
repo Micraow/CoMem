@@ -43,6 +43,7 @@ beforeEach(async () => {
     locks: createPathLockManager({ dataDir, logger }),
     search,
     logger,
+    autoApprove: false,
   });
 });
 
@@ -1088,5 +1089,44 @@ describe('有效区间与版本快照（W98）', () => {
       '记忆的 supersedes 指向的文件不存在，拒绝时按删除处理',
       expect.objectContaining({ supersedes: versionUri('experiences', names[0] ?? '').toString() }),
     );
+  });
+});
+
+describe('memory.autoApprove', () => {
+  function serviceWith(options: { readonly autoApprove: boolean }): MemoryService {
+    return new MemoryService({
+      filesystem: createRawFilesystem(store),
+      locks: createPathLockManager({ dataDir, logger }),
+      search,
+      logger,
+      reviewRequired: ['experiences'],
+      autoApprove: options.autoApprove,
+    });
+  }
+
+  it('打开时 reviewRequired 类型也直接写 active', async () => {
+    const auto = serviceWith({ autoApprove: true });
+    await auto.upsertMemory(Uri.parse(SCOPE), experiencesMemoryType, {
+      topic: 'auto-approve',
+      content: '导入时直接生效。',
+    });
+
+    const record = await auto.read(
+      Uri.parse(`${SCOPE}/memories/experiences/auto-approve.md`),
+    );
+    expect(record?.status).toBe('active');
+  });
+
+  it('关闭时仍按 reviewRequired 写 pending', async () => {
+    const review = serviceWith({ autoApprove: false });
+    await review.upsertMemory(Uri.parse(SCOPE), experiencesMemoryType, {
+      topic: 'needs-review',
+      content: '等待复核。',
+    });
+
+    const record = await review.read(
+      Uri.parse(`${SCOPE}/memories/experiences/needs-review.md`),
+    );
+    expect(record?.status).toBe('pending');
   });
 });

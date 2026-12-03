@@ -54,6 +54,38 @@ export async function startFakeLlmHttp(respond: (body: string) => string): Promi
     });
     request.on('end', () => {
       requests.push(body);
+      if (body.includes('"stream":true')) {
+        const content = respond(body);
+        response.writeHead(200, {
+          'content-type': 'text/event-stream',
+          'cache-control': 'no-cache',
+          connection: 'keep-alive',
+        });
+        response.write(`data: ${JSON.stringify({
+          id: 'chatcmpl-test',
+          object: 'chat.completion.chunk',
+          created: 0,
+          model: 'fake',
+          choices: [
+            {
+              index: 0,
+              delta: { role: 'assistant', content },
+              finish_reason: null,
+            },
+          ],
+        })}\n\n`);
+        response.write(`data: ${JSON.stringify({
+          id: 'chatcmpl-test',
+          object: 'chat.completion.chunk',
+          created: 0,
+          model: 'fake',
+          choices: [{ index: 0, delta: {}, finish_reason: 'stop' }],
+          usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+        })}\n\n`);
+        response.write('data: [DONE]\n\n');
+        response.end();
+        return;
+      }
       response.writeHead(200, { 'content-type': 'application/json' });
       response.end(chatCompletion(respond(body)));
     });

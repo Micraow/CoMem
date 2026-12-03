@@ -125,10 +125,15 @@ export interface LlmResult {
 
 ```ts
 // adapters/llm/ai-sdk-provider.ts —— 唯一 import 'ai' 的文件
-import { generateText, generateObject } from 'ai';
+import { streamText, generateObject } from 'ai';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { createAnthropic } from '@ai-sdk/anthropic';
 ```
+
+OpenAI 兼容分支的文本与结构化调用都走 `streamText`，即使调用方不需要增量结果。
+本机网关（Comate）的上游对非流式请求有 60 秒整包超时：一次 7 万 token 的归档
+摘要经常在生成完成前被 504 包成 502。SSE 期间持续有数据，上游不按「整包未返回」
+判超时；`maxRetries` 仍设为 0，重试由提交管线统一控制（§11.4）。
 
 OpenAI 兼容接口不保证执行 `response_format`。一些兼容网关会接受
 `json_object` / `json_schema`，但不约束上游输出；因此该适配器把 Zod schema 转成
@@ -967,7 +972,7 @@ CREATE INDEX idx_api_key_user ON api_key(user_id);
   `node.abstract` 仍然存 L0 原文，检索结果展示的是那一列。
 - **「节点自身那一行」= `NOT (kind = 'directory' AND level = 'L1')`**。这一个谓词在
   源码里存在两份：`adapters/sqlite/node-repository.ts` 的 `nodeSelfRowSql()`（适配层
-  内所有仓储都调它）与 `services/observability.ts` 的 `NODE_SELF_ROW` 常量。分两份是
+  内所有仓储都调它）与 `services/observability/queries.ts` 的 `NODE_SELF_ROW` 常量。分两份是
   分层的代价——`services/` 不能 import `adapters/` 的值（§4.2），而 `domain/` 不该知道
   SQL 片段；`identity.ts` 与 `fs/path.ts` 的 `RESERVED_NAMES` 是同一处境的先例。
   两份由 `tests/integration/sqlite/node-self-row-consistency.test.ts` 做行为级对拍
@@ -1414,7 +1419,7 @@ entry.sessionId === sessionId && entry.turn > turn - dedup_turns && entry.turn <
 | 噪音 | 例子 | 不处理的后果 |
 |---|---|---|
 | 斜杠命令 | `/help`、`/clear`、`/model opus` | 拿 `/help` 去检索，召回一堆讲「帮助」的记忆 |
-| 文件提及 | `@src/foo.ts` | 拿路径去匹配，命中所有含 `src` 的文档 |
+| 文件提及 | `@src/bootstrap/main.ts` | 拿路径去匹配，命中所有含 `src` 的文档 |
 | 代码块 | 粘进来的 200 行报错 | 查询变成 200 行，BM25 分数被稀释，召回全是噪音 |
 | 无实质内容 | `继续`、`ok`、`yes` | 每轮都触发一次无意义检索，还往账本里写脏数据 |
 | URL | `https://example.com/x` | 命中所有含 `example` 的文档 |
@@ -1701,6 +1706,21 @@ commit(sessionId, options)
 
 **部署缺少能力时跳过步骤，不让任务失败。** `providers.llm.default.type: disabled` 时 `memory_extract` 每次都会撞上 `DisabledLlmProvider` 的 `INVALID_ARGUMENT`，而它是终态错误——第一次就把任务置 `failed`，归档永远停在 `archive_summary`。阶段一（归档落盘、建任务、`session` 关联）不依赖模型，所以 `CommitPipeline` 的 `skippedSteps` 把 `memory_extract` / `memory_merge` / `dreamer` 这三步登记成「不执行」：跳过也写 `stepsDone`（重放判据），原因另记在 `skippedSteps`（`{ "step": "memory_extract", "reason": "llm_disabled" }`），并记一条 `warn` 日志。判据由装配层从 `providers.llm.default.type` 推出，`services/` 不 import `config/`——与 `ingest` 的 `{ skipped: true, reason: "llm_disabled" }` 同一个模式。
 
+导入历史会话时还有第二种跳过原因 `coarse_filtered`：没有有效用户输入、或正文不足
+`ingest.coarseFilter.minChars`（默认 500）字符的归档，只生成占位摘要，不跑抽取 /
+合并 / 归纳。开关是 `ingest.coarseFilter.enabled`，默认关闭，只在批量导入时打开；
+判定结果写进归档元数据的 `skippedSteps`，跳过同样走 `warn` 日志。内容完全重复的
+归档由导入脚本在写元数据前单独去重，不在这个判定里。
+
+第三种是 `content_filtered`：本地 Comate 网关的上游会对整段提示词做内容审核，
+命中时返回 200 加一段中文拒答（不是 JSON），抽取步骤因此拿不到结构化结果。
+归档摘要通常已经成功，记忆抽取 / 合并 / 归纳标为跳过；导入脚本按归档记录原因，
+不重试（同一段内容重试仍然被拒）。
+
+第四种是 `evidence_rejected`：Dreamer 的归纳结果必须给出来源消息或案例里**逐字
+连续**的引用。模型多次重放后仍只给出改写过的句子时，归档摘要与抽取 / 合并的产物
+已经落盘，只把 `dreamer` 标为跳过，避免整条任务永远停在 `failed`。
+
 ### 10.2 归档边界
 
 默认归档全部消息。可选 `keepRecentCount` 保留最近 N 条。归档序号单调递增，`archive_001`、`archive_002`……，从不复用。
@@ -1709,7 +1729,7 @@ commit(sessionId, options)
 
 **记忆延迟最大的来源不是抽取慢，是根本没人触发提交。** agent 不会主动调 `commit`，用户聊两小时，记忆一条没进库。
 
-四个判定参数（token / 消息数 / 空闲 / 最小间隔），判定在 `domain/session.ts` 的 `shouldAutoCommit`，触发者是服务端的后台调度器（§10.7）。`keepRecentCount` 也在这个策略里，但不参与判定：它决定阶段一提交时保留多少条 live 消息，消费方是 `services/session.ts` 的 `commitPhase1`。
+四个判定参数（token / 消息数 / 空闲 / 最小间隔），判定在 `domain/session.ts` 的 `shouldAutoCommit`，触发者是服务端的后台调度器（§10.7）。`keepRecentCount` 也在这个策略里，但不参与判定：它决定阶段一提交时保留多少条 live 消息，消费方是 `services/session/service.ts` 的 `commitPhase1`。
 
 | 参数 | 默认 | 作用 |
 |---|---|---|
@@ -1763,7 +1783,7 @@ class CommitPipeline {
 }
 ```
 
-Template Method 固定「跳过已完成 → 跳过不可执行 → 执行 → 记录」的骨架，变化点是五个步骤的实现。新增步骤不改骨架。`skippedSteps` 是装配期传入的 `Map<CommitStepName, CommitStepSkipReason>`（目前只有 `llm_disabled`）：它表示「这个部署里这一步不可能成功」，重试没有意义。
+Template Method 固定「跳过已完成 → 跳过不可执行 → 执行 → 记录」的骨架，变化点是五个步骤的实现。新增步骤不改骨架。`skippedSteps` 是装配期传入的 `Map<CommitStepName, CommitStepSkipReason>`（`llm_disabled` / `llm_unconfigured` / `coarse_filtered` / `content_filtered` / `evidence_rejected`）：它表示「这一步不可能成功或没有价值」，重试没有意义。
 
 ### 10.4 任务恢复
 
@@ -2151,6 +2171,12 @@ LLM 看不到原始 URI，只看到「第 N 个读过的记忆文件」（page_i
   `updatedAt` 作为版本标记；拒绝 → 回退到被顶替的版本，没有版本可回时删除并记录原因
   （§11.11）
 - 其余类型直接 `active`
+
+**批量导入可以打开 `memory.autoApprove`。** 它为 `true` 时，`reviewRequired` 里的类型也
+直接写 `active`，不经过复核闸门。1,289 个归档的导入会产出两千多条 `experiences` /
+`rules`；逐条人工通过不现实，而且 `pending` 不参与检索，导入完等于库是空的。这个开关
+只影响**新写入**，不改写已有 `pending`；导入结束后应改回 `false`，之后的新记忆仍按
+`reviewRequired` 先落 `pending`。
 
 **编辑后通过与普通通过共用 `POST /memories/{uri}/approve`。** 空 body 保持旧行为：
 `pending` / `archived → active`，已经 `active` 时 200 幂等空操作。编辑请求体是
@@ -2875,7 +2901,7 @@ memories/preferences/.history/code-style.md--20261110T022746123Z.md
 **每个 identity 只留最新 5 份**（`MAX_VERSIONS`，`src/services/memory/versioning.ts`）。来源是
 经验假设：「回到上一次正确值」的粒度是上一次覆盖写，5 步够覆盖连续几次错误写入，同时把
 每个 identity 的历史占用固定在 5 份以内（一份与规范文件同量级）。**版本文件不参与 TTL**：
-清扫的两条 SQL 都带 `NOT_VERSION_FILE_SQL`（`src/adapters/sqlite/node-repository.ts`），
+清扫的两条 SQL 都带 `notVersionFileSql`（`src/adapters/sqlite/version-path.ts`），
 第一段不归档它们、第二段也不物理删除它们，所以 `memory.ttl.defaultDays` / `retentionDays`
 配成什么都动不到 `.history`。磁盘有界只靠这次截断——它也是版本文件唯一的删除点。截断失败
 只记 `warn`：写盘已经成功，下一轮覆盖写会再试一次。
@@ -2899,7 +2925,7 @@ memories/preferences/.history/code-style.md--20261110T022746123Z.md
 `updated_at`，也不再过一次复核闸门（那个版本本来就是 `active`）。版本文件本身留在
 `.history`，`valid_until` 仍非空，检索看不到它。`supersedes` 为空、不是合法 URI、文件
 不存在、类型读不出来时，维持原来的行为：删掉 pending 文件。`supersedes` 为空没有目标，
-不记 warn；另外三种失败各记一条 `warn`（`src/services/memory/versioning.ts` 的
+不记 warn；另外三种失败各记一条 warn（`src/services/memory/versioning.ts` 的
 `restoreSuperseded`）。版本文件本身也按同一口径解析：手改成非法 `status` 后它读不出来，
 恢复目标随之消失，`reject` 退回删除（日志里表现为「指向的文件不存在」）。
 
@@ -3012,7 +3038,7 @@ owner 的 `manage` 只来自组根 `.acl.json` 里的 `user:{owner} = manage` �
 
 检索侧的 `node_permission` 是物化结果，不是快照：改 ACL 时整棵子树重算，保证它等于「此刻的 `effective()`」。
 
-**新节点在写路径的求权步骤物化。** 新建节点在 `node_permission` 里还没有行，写操作（`write` / `edit` / `mkdir` / `mv` 的目标）由 `InheritingAuthorizer` 在缓存未命中时先 `materializeNode` 再判定；读操作只给**磁盘上已存在**的节点补物化，拼错的 URI 不会因为一次 GET 就在库里多一条权限行。读的目标不存在、但祖先链对调用方**可读**时抛 `NOT_FOUND`（404）——调用方问的是「这条记忆在哪」，不是「我有没有权限」；祖先链也不可读时仍是 `PERMISSION_DENIED`，跨作用域探测不能靠错误码判断节点是否存在。祖先链判定复用 `readChain` + `effectiveAcl`（`services/acl/guard.ts`），不写第二份 ACL 求值，也不为探测物化新行。因此 `write` 的 `create` / `append` 模式必须先按 write 求权，再做「目标是否存在 / 读现有正文」的预读——预读是 read 操作，顺序反过来时新路径会先撞上读路径的「不存在不物化」，把一次写操作误报成 `需要 read（1）级别`。MCP `write` 与 HTTP `POST /content/write` 共用这一条顺序。
+**新节点在写路径的求权步骤物化。** 新建节点在 `node_permission` 里还没有行，写操作（`write` / `edit` / `mkdir` / `mv` 的目标）由 `InheritingAuthorizer` 在缓存未命中时先 `materializeNode` 再判定；读操作只给**磁盘上已存在**的节点补物化，拼错的 URI 不会因为一次 GET 就在库里多一条权限行。读的目标不存在、但祖先链对调用方**可读**时抛 `NOT_FOUND`（404）——调用方问的是「这条记忆在哪」，不是「我有没有权限」；祖先链也不可读时仍是 `PERMISSION_DENIED`，跨作用域探测不能靠错误码判断节点是否存在。祖先链判定复用 `readChain`（`services/acl/snapshot.ts`）与 `effectiveAcl`（`domain/acl.ts`），不写第二份 ACL 求值，也不为探测物化新行。因此 `write` 的 `create` / `append` 模式必须先按 write 求权，再做「目标是否存在 / 读现有正文」的预读——预读是 read 操作，顺序反过来时新路径会先撞上读路径的「不存在不物化」，把一次写操作误报成 `需要 read（1）级别`。MCP `write` 与 HTTP `POST /content/write` 共用这一条顺序。
 
 ### 12.4 出口清单
 
@@ -3040,7 +3066,7 @@ owner 的 `manage` 只来自组根 `.acl.json` 里的 `user:{owner} = manage` �
 
 **列表语义**：无权限节点完全不出现，不返回「存在但无权」的占位。文件名和摘要本身就是信息。
 
-**「不存在」与「没有权限」用错误码分开。** 读类出口（`read` / `stat` / `download` / `grep` / `glob` 的范围、`find` / `search` 的 `targetUri`、HTTP `GET /content/read`）的目标既不在物化表、也不在磁盘上时，按祖先链求一次 read：有则 `NOT_FOUND`（404），无则保持 `PERMISSION_DENIED`（403）。祖先链求值复用 `readChain` + `effectiveAcl`（`services/acl/guard.ts`），不写第二份 ACL 求值；探测本身不物化新行。写路径不变：新路径照旧先物化再求权。
+**「不存在」与「没有权限」用错误码分开。** 读类出口（`read` / `stat` / `download` / `grep` / `glob` 的范围、`find` / `search` 的 `targetUri`、HTTP `GET /content/read`）的目标既不在物化表、也不在磁盘上时，按祖先链求一次 read：有则 `NOT_FOUND`（404），无则保持 `PERMISSION_DENIED`（403）。祖先链求值复用 `readChain`（`services/acl/snapshot.ts`）与 `effectiveAcl`（`domain/acl.ts`），不写第二份 ACL 求值；探测本身不物化新行。写路径不变：新路径照旧先物化再求权。
 
 两个容易漏的出口按「无权限完全不出现」各多做一道求权：
 
@@ -3325,7 +3351,7 @@ interface AddResourceInput {
 
 ### 13.3 工具的时间上限与降级
 
-**每个 `tools/call` 与 HTTP 检索的两条路由都套一个 30 秒的墙上时钟上限**，常数是 `src/api/deadline.ts` 的 `API_CALL_DEADLINE_MS = 30_000`。MCP 侧的包装点是 `ToolRegistry` 构造时的 `bindDeadline`，15 个工具一个不落（包括 `grep` / `glob` / `health` 这些不调模型的）；HTTP 侧是 `api/http/routes/search.ts` 的 `runRetrieval`，只包住 `/search/find` 与 `/search/search`（后者有 `list` / `context` 两种 `mode`）。HTTP 的 `/search/grep` 与 `/search/glob` 不调模型，没有这一层；它们没有上限不是因为「不读模型就不该限时」，而是 30 秒是检索路径的推导值，对不调模型、只查索引与读盘的操作没有意义（已知限制 28）。上限只在 `api/deadline.ts` 定义一次，工具与路由实现不各自计时。**包装在注册表而不是逐工具写，理由是缺口不可见**：少包一个工具就是一条没有上限的路径，而「哪个工具忘了」在 review 里看不出来。`~` 别名展开发生在被包装的 `execute` 内部，所以展开本身也在同一个预算里。
+**每个 `tools/call` 与 HTTP 检索的两条路由都套一个 30 秒的墙上时钟上限**，常数是 `src/api/deadline.ts` 的 `API_CALL_DEADLINE_MS = 30_000`。MCP 侧的包装点是 `ToolRegistry` 构造时的 `bindDeadline`，15 个工具一个不落（包括 `grep` / `glob` / `health` 这些不调模型的）；HTTP 侧是 `api/http/routes/search-request.ts` 的 `runRetrieval`，只包住 `/search/find` 与 `/search/search`（后者有 `list` / `context` 两种 `mode`）。HTTP 的 `/search/grep` 与 `/search/glob` 不调模型，没有这一层；它们没有上限不是因为「不读模型就不该限时」，而是 30 秒是检索路径的推导值，对不调模型、只查索引与读盘的操作没有意义（已知限制 28）。上限只在 `api/deadline.ts` 定义一次，工具与路由实现不各自计时。**包装在注册表而不是逐工具写，理由是缺口不可见**：少包一个工具就是一条没有上限的路径，而「哪个工具忘了」在 review 里看不出来。`~` 别名展开发生在被包装的 `execute` 内部，所以展开本身也在同一个预算里。
 
 30000 是交互调用的硬上限。意图分析 10000、查询嵌入 10000、重排 15000 是各阶段上限，不是每段都应等满的累计承诺；前序阶段耗时后，`remainingBudget` 会继续收紧后续阶段，最终由接口层在 30 秒到点。三段预算的来源见 `services/retrieval/intent.ts` 的 `REWRITE_TIMEOUT_MS`、`services/retrieval/arms.ts` 的 `QUERY_EMBED_TIMEOUT_MS`、`services/retrieval/rerank.ts` 的 `QUERY_RERANK_TIMEOUT_MS`。Hook 侧是另一套预算（§15.9 的每事件总预算与单请求上限），不复用。
 
@@ -3853,7 +3879,7 @@ Prometheus 文本              JSON 诊断快照
 
 **为什么必须单独测进程启动**：hook 起一个新 Node 进程就是 30–50ms 纯开销。把它藏在「检索 20ms」后面会误导人，让人以为 CoMem 只花 20ms。
 
-**异步阶段里嵌入是最贵的一段，所以它必须批量、必须缓存。** 归档的五个步骤（归档摘要 → 记忆抽取 → 补丁合并 → 摘要失效 → 经验归纳）由 `CommitRunner` 轮询 `task` 表、按租约认领后依次执行（`config.task.concurrency` 控制同时在跑的任务数），不计入上面那 60–180ms。`IndexObserver` 只负责派生数据的排期：节点落盘后的 `index.upsert`、权限物化、摘要失效投递，以及 `#scheduleEmbedding` 的嵌入批。**嵌入的单价不随条数摊薄**——它随 token 数线性增长，批量省下的是请求数，不是算力。本地 GPU（`Qwen3-Embedding-0.6B`，`local/bench/embedding-stage.ts`，走完整写路径 + `drain()`）实测：
+**异步阶段里嵌入是最贵的一段，所以它必须批量、必须缓存。** 归档的五个步骤（归档摘要 → 记忆抽取 → 补丁合并 → 摘要失效 → 经验归纳）由 `CommitRunner` 轮询 `task` 表、按租约认领后依次执行（`config.task.concurrency` 控制同时在跑的任务数），不计入上面那 60–180ms。`IndexObserver` 只负责派生数据的排期：节点落盘后的 `index.upsert`、权限物化、摘要失效投递，以及 `#scheduleEmbedding` 的嵌入批。**嵌入的单价不随条数摊薄**——它随 token 数线性增长，批量省下的是请求数，不是算力。本地 GPU（`Qwen3-Embedding-0.6B`，本地基准，走完整写路径 + `drain()`）实测：
 
 | 场景 | 逐条（`maxBatchSize: 1`） | 批量（`maxBatchSize: 128`） | 请求数 |
 |---|---:|---:|---:|
@@ -4539,7 +4565,7 @@ check:reachability → check:shape → build:web → test → test:integrations`
 `scripts/shape-baseline.json`，更新要显式跑 `--update-baseline`，且拒绝任何让上限变大的
 写入。各项口径与残余见 `docs/operations.md`「形状检查」。
 
-**同一算法的两份实现靠测试对拍。** `domain/` 不能 import `adapters/`，所以保留名集合有两份副本：`domain/identity.ts` 的 `URI_RESERVED_NAMES` 管根标识，`adapters/fs/path.ts` 的 `RESERVED_NAMES` 管 URI 路径段；`tests/unit/domain/identity.test.ts` 与 `tests/integration/fs/path.test.ts` 对同一批候选名断言两边判定相同。曾经还有一对 UTF-8 字节计数实现（`domain/node.ts` 的手写编码区间版与 `services/resource.ts` 的 `Buffer.byteLength` 版），前者唯一的消费者是已删除的 `Document.size`，两份实现与对拍测试一起删掉，现在只剩 `services/resource.ts` 一份。
+**同一算法的两份实现靠测试对拍。** `domain/` 不能 import `adapters/`，所以保留名集合有两份副本：`domain/identity.ts` 的 `ROOT_RESERVED_NAMES` 管根标识，`adapters/fs/path.ts` 的 `RESERVED_NAMES` 管 URI 路径段；`tests/unit/domain/identity.test.ts` 与 `tests/integration/fs/path.test.ts` 对同一批候选名断言两边判定相同。曾经还有一对 UTF-8 字节计数实现（`domain/node.ts` 的手写编码区间版与 `services/resource.ts` 的 `Buffer.byteLength` 版），前者唯一的消费者是已删除的 `Document.size`，两份实现与对拍测试一起删掉，现在只剩 `services/resource.ts` 一份。
 
 ## 21. 里程碑
 

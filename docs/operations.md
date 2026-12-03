@@ -372,7 +372,7 @@ pnpm check:shape
 | `pnpm check:config` | 配置项是否真的有消费方（L1–L3，加上 `pnpm test` 里的 L4） | 配置到达行为 |
 | `pnpm check:reachability` | `src/` 的生产引用图 | 字符串派发、默认关闭的分支、返回值恒空 |
 | `pnpm check:shape` | 文件行数、超长函数、`src/` 总行数、禁用指令与 `any` 计数的 ratchet | 职责划分、超长表达式 / 类 / `switch`、注释掉的代码 |
-| `pnpm test` | `tests/**/*.test.ts`（unit + integration） | `integrations/` |
+| `pnpm test` | `tests/` 下的单元与集成测试 | `integrations/` |
 | `pnpm test:integrations` | `integrations/tests/*.test.mjs` | `src/` |
 | `pnpm test:e2e`（不在 `verify` 里） | `scripts/e2e.mjs` 用临时数据根走一遍六条核心链路（演示脚本，失败即非零退出） | 不是单元测试，没有断言库 |
 
@@ -834,7 +834,7 @@ docker run -d --name comem \
 
 | 变量 | 镜像默认 | 说明 |
 |---|---|---|
-| `COMEM_SERVER_HOST` | `0.0.0.0` | 监听地址。**镜像把它设成了 0.0.0.0**，因为 `config.schema.ts` 的默认值是 `127.0.0.1`，容器里绑 loopback 时 `-p` 端口转发不可达 |
+| `COMEM_SERVER_HOST` | `0.0.0.0` | 监听地址。**镜像把它设成了 0.0.0.0**，因为 `src/config/schema.ts` 的默认值是 `127.0.0.1`，容器里绑 loopback 时 `-p` 端口转发不可达 |
 | `COMEM_SERVER_PORT` | `1933` | 监听端口。`HEALTHCHECK` 与 `EXPOSE` 都跟它走 |
 | `COMEM_AUTH_TRUST_LOOPBACK` | `false` | **镜像默认关掉回环信任。** 容器必须绑 `0.0.0.0`，而回环信任只允许回环监听，两者冲突；设成 `true` 会让服务在启动期拒绝（`server.host` 非回环 + 回环信任）。关掉之后，经 nginx 来的请求走 Bearer，容器内进程访问 `127.0.0.1:1933` 仍走回环信任。第一个管理员用启动日志里的初始化令牌在 `/setup` 创建 |
 | `COMEM_DATA_DIR` | `/var/lib/comem` | 数据根。容器内按 `/.dockerenv` 推导，显式覆盖见「数据卷」 |
@@ -1600,7 +1600,7 @@ ADD CONSTRAINT`，只能新表 + `INSERT INTO ... SELECT` + `DROP` + `RENAME`）
   全部 403。
 - **MCP 的 `write` / `add_resource` 没有 `wait` 参数了。** 旧调用多传一个 `wait` 不会报错，
   也不会等待——写入本来就是同步完成的，参数已从 schema 删除。
-- **调用上限的常量与路径都换了。** `MCP_TOOL_DEADLINE_MS` 与 `src/api/mcp/deadline.ts`
+- **调用上限的常量与路径都换了。** `MCP_TOOL_DEADLINE_MS` 与 src/api/mcp/deadline.ts
   不存在，改成 `src/api/deadline.ts` 的 `API_CALL_DEADLINE_MS`；HTTP 的 `/search/find`、
   `/search/search`（含 `mode=context`）也在同一上限下返回 503 `PROVIDER_UNAVAILABLE`
   （已知限制 28）。
@@ -1712,7 +1712,7 @@ comem_llm_cost_usd_total 0
 
 **没配单价时 `comem_llm_cost_usd_total` 整条不存在**，不是输出 0：序列缺失表示「算不出来」，`0` 表示「确实花了 0 美元」。抓取端用 `comem_llm_pricing_configured` 区分这两种情况。
 
-v1 实际输出的全部指标（`src/services/observability.ts` 的 `renderMetrics`）：
+v1 实际输出的全部指标（`src/services/observability/metrics.ts` 的 `renderMetrics`）：
 
 | 组 | 指标 | 用途 |
 |---|---|---|
@@ -1960,7 +1960,7 @@ Codex」，导出目录是一次性的。
    不该触发重算。**批量写入**必须走 `SummaryService.markStale` 而不是 `invalidate`——批量路径
    的顺序是「写文件 → 批量 `index.upsert` → 标脏」，等标脏被调用时索引里已经是新 digest，
    `invalidate` 的比较必然相等，整条传播链会被静默跳过。这条规则写在
-   `src/services/summary.ts` 的 `markStale` 文档注释里。
+   `src/services/summary/service.ts` 的 `markStale` 文档注释里。
 3. 目录条目数 ≤ 32 或 `summary_pending / summary_entries ≥ 0.10` 才立刻重算，否则只记脏
    （§9.3 第 4 步）。条目多的目录要攒够比例。
 
@@ -2407,7 +2407,7 @@ COMEM_SERVER_PORT=1934 COMEM_WEB_PORT=3082 pnpm dev --data-dir ./local/preview/d
 
 33. **同一个 `dataDir` 只支持一个服务端进程。** 会话的累计消息数（轮次时钟）与消息幂等
     索引都是进程内缓存，两个进程写同一个数据根会漏计已归档消息，跨轮去重窗口随之算错
-    （`src/services/session.ts` 的 `totalMessageCount` 注释）；`_meta/reconcile.log` 的追加
+    （`src/services/session/service.ts` 的会话加载注释）；`_meta/reconcile.log` 的追加
     队列也只在进程内串行（架构文档 §10.6）。**启动时的存量向量回填落在这条限制上**：两个
     进程都会回填，`vec0` 没有 compare-and-set，最后写入者赢；不会写坏行（行里的
     `content_digest` 与向量来自同一次读盘），但两次读盘之间文件被改时，可能短暂出现「向量

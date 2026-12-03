@@ -100,6 +100,25 @@ export class ArchiveSummaryStep extends CommitStep {
   }
 
   async run(context: StepContext): Promise<void> {
+    if (
+      context.meta.skippedSteps.some(
+        (entry) => entry.step === 'memory_extract' && entry.reason === 'coarse_filtered',
+      )
+    ) {
+      const messageCount = context.messages.length;
+      const abstract = `共 ${String(messageCount)} 条消息；没有可提取的有效用户输入或正文过短，按粗筛规则跳过摘要生成与记忆抽取。`;
+      await this.#summary.replace(context.archiveUri, {
+        abstract,
+        overview: `# 粗筛归档\n\n${abstract}`,
+        degraded: false,
+      });
+      this.#logger.info('粗筛归档已写占位摘要', {
+        archive: context.archiveUri.toString(),
+        messageCount,
+      });
+      return;
+    }
+
     if (!this.#workingMemory.enabled) {
       await this.#summary.regenerate(context.archiveUri);
       return;

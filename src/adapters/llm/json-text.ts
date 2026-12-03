@@ -1,4 +1,4 @@
-import { generateText, type LanguageModel, type ModelMessage } from 'ai';
+import { streamText, type LanguageModel, type ModelMessage } from 'ai';
 import { z, type ZodType } from 'zod';
 
 import type { LlmPrompt, LlmUsage } from '../../domain/llm.js';
@@ -117,9 +117,13 @@ function parseAndValidateJson<T>(
  * OpenAI 兼容网关不保证执行 `response_format`。schema 放进系统指令，
  * 输出在进程内提取和校验；模型外包的 Markdown 或说明文字会被移除，
  * 对象字段不会被猜测或修复。
+ *
+ * **必须走流式。** 本机网关的上游对非流式请求有 60 秒硬超时；导入时
+ * 十几万 token 的会话摘要经常超过这个上限，随后被包成 502。流式请求在
+ * 生成期间持续收到 SSE 数据，上游不会按“整包未返回”判超时。
  */
 export async function generateJsonText<T>(options: JsonTextOptions<T>): Promise<JsonTextResult<T>> {
-  const result = await generateText({
+  const result = streamText({
     model: options.model,
     instructions: withJsonSchemaInstructions(options.prompt.system, options.schema),
     messages: [...options.messages],
@@ -128,22 +132,27 @@ export async function generateJsonText<T>(options: JsonTextOptions<T>): Promise<
     maxRetries: 0,
     abortSignal: options.abortSignal,
   });
-  const usage = readUsage(result.usage);
-  const parsed = parseAndValidateJson(result.text, options.schema);
+  const [text, rawUsage, finishReason] = await Promise.all([
+    result.text,
+    result.usage,
+    result.finishReason,
+  ]);
+  const usage = readUsage(rawUsage);
+  const parsed = parseAndValidateJson(text, options.schema);
   if ('error' in parsed) {
     const details = {
       usage,
-      ...(result.finishReason === 'length'
-        ? { truncated: true, finishReason: result.finishReason }
+      ...(finishReason === 'length'
+        ? { truncated: true, finishReason }
         : { cause: parsed.error.name }),
     };
     throw new ComemError(
-      result.finishReason === 'length' ? 'PROVIDER_UNAVAILABLE' : 'INVALID_ARGUMENT',
-      result.finishReason === 'length'
+      finishReason === 'length' ? 'PROVIDER_UNAVAILABLE' : 'INVALID_ARGUMENT',
+      finishReason === 'length'
         ? '模型输出被截断，结构化结果不完整。请调大 maxTokens 后重试。'
         : '模型输出不是合法的结构化数据，无法按 schema 解析。',
       details,
     );
   }
-  return { value: parsed.value, usage, finishReason: result.finishReason };
+  return { value: parsed.value, usage, finishReason };
 }
