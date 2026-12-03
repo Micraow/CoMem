@@ -59,8 +59,7 @@ export class DreamerService {
         caseScope,
         casesMemoryType,
         retrievalQuery(context.messages),
-        DEFAULT_PREFETCH_TOP_N,
-        context.identity,
+        DEFAULT_PREFETCH_TOP_N, context.identity,
       ),
     ]);
     const relatedCases = await relatedCasesForArchive(

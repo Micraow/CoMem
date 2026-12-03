@@ -30,7 +30,6 @@
  */
 
 import { ComemError, invalidArgument } from '../../domain/errors.js';
-import type { CallerIdentity } from '../../domain/identity.js';
 import type { Logger } from '../../domain/log.js';
 import { assertFieldTypes, assertMemoryIdentity, type MemoryTypeSchema } from '../../domain/memory-type.js';
 import { profileMemoryType } from '../../domain/memory-types/index.js';
@@ -369,14 +368,13 @@ export class MemoryService {
   ): Promise<readonly MemoryRecord[]> {
     return await listPendingMemories(this.#filesystem, this.#logger, scopeUri, options);
   }
-
   /** §11.3 的抽取预取：目录检索、单文件直读、只返回 `active`（详见 `query.ts`）。 */
   async prefetch(
     scopeUri: Uri,
     schema: MemoryTypeSchema,
     query: string,
     topN: number,
-    identity?: CallerIdentity,
+    identity?: { readonly subject: string; readonly principals: readonly string[] },
   ): Promise<readonly MemoryRecord[]> {
     const records = await prefetchMemories(
       this.#filesystem,
@@ -385,8 +383,7 @@ export class MemoryService {
       scopeUri,
       schema,
       query,
-      topN,
-      identity,
+      topN, identity,
       schema.type === 'entities' ? this.#entityCandidates?.(scopeUri, query, Math.max(5, topN)) : undefined,
     );
     if (schema.type !== 'entities') return records;

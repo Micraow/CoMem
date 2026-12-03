@@ -31,7 +31,6 @@ import type { ZodType } from 'zod';
 
 import type { MemoryOperationsFile, SkippedMemoryOperation } from '../../../domain/archive.js';
 import { ComemError } from '../../../domain/errors.js';
-import type { CallerIdentity } from '../../../domain/identity.js';
 import type { LlmOptions, LlmPrompt } from '../../../domain/llm.js';
 import type { Logger } from '../../../domain/log.js';
 import { memoryContentOf } from '../../../domain/memory-type.js';
@@ -49,7 +48,6 @@ import { CommitStep, type StepContext } from '../pipeline.js';
 import { extractionMaterial } from './extract-material.js';
 import { resolveEntityAssignments, reuseEntityIdentities } from './extract-entities.js';
 import type { MemoryStructure } from '../../../domain/memory-structure.js';
-
 /** 跨步骤传递产物的键（`memory_merge` 消费）。 */
 export const EXTRACT_RESULT_KEY = 'memory_extract.result';
 
@@ -73,8 +71,7 @@ export interface MemoryExtractStepDeps {
       scopeUri: Uri,
       schema: MemoryTypeSchema,
       query: string,
-      topN: number,
-      identity?: CallerIdentity,
+      topN: number, identity?: StepContext['identity'],
     ): Promise<readonly MemoryRecord[]>;
   };
   readonly llm: {

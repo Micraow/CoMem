@@ -195,29 +195,19 @@ export class SessionService {
   ): Promise<SessionMessage> {
     return appendMessage(this.#ports(), sessionUri, message, options);
   }
-
   /** 阶段一（§10.1）。**全程持 `TREE` 锁**；六步顺序见 `archive.ts`。 */
   async commitPhase1(
     sessionUri: Uri,
     options: {
       readonly projectId?: string;
       readonly coarseFilter?: { readonly minChars: number };
-      /**
-       * 发起提交的调用方身份。HTTP / MCP 入口必须传；后台自动提交没有请求身份，
-       * 省略后阶段二回落到服务图身份。
-       */
+      /** HTTP / MCP 入口传调用方身份；自动提交省略时回落服务图身份。 */
       readonly identity?: CallerIdentity;
     } = {},
   ): Promise<CommitPhase1Result> {
-    return this.#locks.withLock(sessionUri, 'tree', () =>
-      commitPhase1(
-        this.#archivePorts(),
-        sessionUri,
-        options.projectId,
-        options.coarseFilter,
-        options.identity,
-      ),
-    );
+    return this.#locks.withLock(sessionUri, 'tree', () => commitPhase1(
+      this.#archivePorts(), sessionUri, options.projectId, options.coarseFilter, options.identity,
+    ));
   }
 
   /** 首次为 legacy 会话绑定项目；只改 `.meta.json`，不读写消息正文。 */

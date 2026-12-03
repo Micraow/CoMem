@@ -34,8 +34,7 @@
  */
 
 import type { TaskRow } from '../adapters/sqlite/task-repository.js';
-import type { ArchiveTaskPayload, CommitStepName } from '../domain/archive.js';
-import { parseCallerIdentity, type CallerIdentity } from '../domain/identity.js';
+import type { CommitStepName } from '../domain/archive.js';
 import type { Logger } from '../domain/log.js';
 import { projectScopeOf } from '../domain/project.js';
 import { MILLISECONDS_PER_SECOND } from '../domain/time.js';
@@ -43,6 +42,7 @@ import { Uri } from '../domain/uri.js';
 import type { CommitPipeline } from '../services/commit/pipeline.js';
 import { runWithCommitCallContext } from '../services/observability/call-context.js';
 import type { TaskService } from '../services/task.js';
+import { readArchivePayload, sessionScopeOf } from './archive-payload.js';
 
 /** 轮询间隔：1 秒。经验值，来源未知——架构文档没给。 */
 const DEFAULT_INTERVAL_SECONDS = 1;
@@ -56,14 +56,6 @@ const DEFAULT_INTERVAL_SECONDS = 1;
  * 属于典型的「文档与代码各说各话」。
  */
 const DEFAULT_CONCURRENCY = 4;
-
-/**
- * 会话目录名（`services/session.ts` 的私有常量，同一个布局）。
- *
- * `payload.sessionUri` 是 `{scope}/sessions/{id}`（`SessionService.create` 造的），
- * 去掉最后两段就是归档所在的**作用域根**——记忆写在它下面，不是写在会话目录下。
- */
-const SESSIONS_DIRECTORY_NAME = 'sessions';
 
 export interface CommitRunnerOptions {
   readonly tasks: Pick<TaskService, 'claimable' | 'run'>;
@@ -292,80 +284,3 @@ export class CommitRunner {
   }
 }
 
-/**
- * 从任务载荷里读出归档定位信息。
- *
- * `payload` 是 `unknown`（数据库里的 JSON 列），**逐个字段校验**而不是断言：
- * 载荷是上一次进程写进去的，字段改名、手改数据库、版本升级都会让形状对不上，
- * 而 `as ArchiveTaskPayload` 会让这些错误变成运行期的 `undefined`。
- */
-function readArchivePayload(payload: unknown): ArchiveTaskPayload | null {
-  if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) {
-    return null;
-  }
-  const record = payload as Record<string, unknown>;
-  const sessionUri = record['sessionUri'];
-  const archiveUri = record['archiveUri'];
-  const archiveId = record['archiveId'];
-  const projectId = record['projectId'];
-  const identity = readCallerIdentity(record['identity']);
-  if (identity === null) {
-    return null;
-  }
-  if (
-    typeof sessionUri !== 'string' ||
-    typeof archiveUri !== 'string' ||
-    typeof archiveId !== 'string'
-  ) {
-    return null;
-  }
-  if (projectId !== undefined && typeof projectId !== 'string') {
-    return null;
-  }
-  let result: ArchiveTaskPayload = {
-    sessionUri,
-    archiveUri,
-    archiveId,
-  };
-  if (projectId !== undefined) {
-    result = { ...result, projectId };
-  }
-  if (identity !== undefined) {
-    result = { ...result, identity };
-  }
-  return result;
-}
-
-/**
- * 解析并校验任务载荷里的调用方身份。
- *
- * 缺省（旧任务）返回 `undefined`；形状不对返回 `null`，让任务按坏载荷失败，而不是
- * 把 `undefined` 当身份传给 ACL 求值。
- */
-function readCallerIdentity(value: unknown): CallerIdentity | null | undefined {
-  if (value === undefined) {
-    return undefined;
-  }
-  return parseCallerIdentity(value);
-}
-
-/**
- * 会话 URI 的作用域根：`{scope}/sessions/{id}` 去掉最后两段。
- *
- * 记忆 URI 由 `renderMemoryUri(scopeUri, ...)` 拼出来（`comem://user/alice/memories/...`），
- * 传会话 URI 会写到 `sessions/sess_xxx/memories/` 下——一份谁都找不到的记忆。项目
- * 会话的作用域是 `comem://user/alice/projects/foo`，所以不能退化成「scope + rootId」。
- *
- * 形状对不上返回 `null`：这是载荷写坏了，不是用户的输入错误。
- */
-function sessionScopeOf(sessionUri: string): Uri | null {
-  const parsed = Uri.tryParse(sessionUri);
-  if (parsed === null) {
-    return null;
-  }
-  const sessionsDirectory = parsed.parent();
-  if (sessionsDirectory === null || sessionsDirectory.name !== SESSIONS_DIRECTORY_NAME) {
-    return null;
-  }
-  return sessionsDirectory.parent();
-}

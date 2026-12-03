@@ -73,10 +73,7 @@ export interface StepContext {
   readonly archiveUri: Uri;
   readonly scopeUri: Uri;
   readonly projectScopeUri?: Uri;
-  /**
-   * 发起这次提交的调用方身份。旧任务或自动提交可能没有；步骤在预取时把它交给
-   * `MemoryService`，缺失时由装配方回落到服务图身份。
-   */
+  /** 提交人身份；旧任务或自动提交可能缺失。 */
   readonly identity?: CallerIdentity;
   readonly messages: readonly SessionMessage[];
   readonly meta: ArchiveMeta;
@@ -195,12 +192,7 @@ export class CommitPipeline {
     this.#phase = options.phase ?? IDENTITY_PHASE;
   }
 
-  async run(
-    archiveUri: Uri,
-    scopeUri: Uri,
-    projectScopeUri?: Uri,
-    identity?: CallerIdentity,
-  ): Promise<void> {
+  async run(archiveUri: Uri, scopeUri: Uri, projectScopeUri?: Uri, identity?: CallerIdentity): Promise<void> {
     const [messages, initialMeta, latestArchiveOverview] = await Promise.all([
       this.#ports.readMessages(),
       this.#ports.readArchiveMeta(),
@@ -225,7 +217,6 @@ export class CommitPipeline {
 
     let meta = initialMeta;
     const state = new Map<string, unknown>();
-
     const markStepDone = async (step: CommitStepName): Promise<void> => {
       if (meta.stepsDone.includes(step)) {
         return;
@@ -233,7 +224,6 @@ export class CommitPipeline {
       meta = { ...meta, stepsDone: [...meta.stepsDone, step] };
       await this.#ports.writeArchiveMeta(meta);
     };
-
     /**
      * 跳过一步：既写 `stepsDone`（重放判据），也写 `skippedSteps`（为什么没做）。
      *
@@ -254,24 +244,18 @@ export class CommitPipeline {
       };
       await this.#ports.writeArchiveMeta(meta);
     };
-
-    const identityField: { identity?: CallerIdentity } = {};
-    if (identity !== undefined) {
-      identityField.identity = identity;
-    }
     for (const step of this.#steps) {
       const context: StepContext = {
         archiveUri,
         scopeUri,
         projectScopeUri,
-        ...identityField,
+        ...(identity === undefined ? { } : { identity }),
         messages,
         meta,
         latestArchiveOverview,
         state,
         markStepDone,
       };
-
       if (meta.stepsDone.includes(step.name)) {
         // 跳过 = 不重算，但下游步骤仍要看到这一步的产物（文件头的第 1 条不变量）。
         // 被跳过的步骤（`skippedSteps`）从未执行过，没有产物可恢复；对它们调用

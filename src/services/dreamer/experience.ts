@@ -1,7 +1,6 @@
 import { z } from 'zod';
 
 import { ComemError } from '../../domain/errors.js';
-import type { CallerIdentity } from '../../domain/identity.js';
 import type { Logger } from '../../domain/log.js';
 import type { MemoryTypeSchema } from '../../domain/memory-type.js';
 import { experiencesMemoryType } from '../../domain/memory-types/experiences.js';
@@ -81,8 +80,7 @@ export interface ExperiencePorts {
       scopeUri: Uri,
       schema: MemoryTypeSchema,
       query: string,
-      topN: number,
-      identity?: CallerIdentity,
+      topN: number, identity?: StepContext['identity'],
     ): Promise<readonly MemoryRecord[]>;
     read(uri: Uri): Promise<MemoryRecord | null>;
     upsertMemory(

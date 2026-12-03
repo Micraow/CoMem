@@ -152,26 +152,14 @@ export interface ArchiveMeta {
   readonly taskId: string | null;
 }
 
-/**
- * 归档任务的 payload（`task.type = 'archive'`）。
- *
- * 与 `ArchiveMeta` 同源：阶段一建任务时写它，阶段二认领任务后按 `archiveUri`
- * 读回 `ArchiveMeta`。URI 落 JSON 用字符串——`Uri` 是值对象，序列化形态是
- * 适配层的事，任务表只存文本。
- */
+/** 归档任务载荷；阶段一写，阶段二按 `archiveUri` 读回 `ArchiveMeta`。 */
 export interface ArchiveTaskPayload {
   readonly sessionUri: string;
   readonly archiveUri: string;
   readonly archiveId: string;
   /** 与归档元数据同源，后台任务只使用这个冻结值。 */
   readonly projectId?: string;
-  /**
-   * 发起阶段一提交的调用方身份，阶段二据此过滤预取与合并候选。
-   *
-   * 旧任务没有这个字段；缺失时装配方回落到服务图身份（与 2026-12 之前的行为
-   * 一致）。新任务必须写入，否则 `user:pengbo` 这类非 `server.subject` 的提交
-   * 在预取时会以 `user:local` 求权，ACL 过滤后恒为空。
-   */
+  /** 阶段一冻结的提交人身份；旧任务缺失时回落到服务图身份（见 §10.1）。 */
   readonly identity?: CallerIdentity;
 }
 
