@@ -25,7 +25,7 @@ export const RETRIEVAL_FILTER_PROPERTIES = {
   query: { type: 'string', description: '自然语言查询；会被 queryFilters 清洗' },
   targetUri: {
     type: 'string',
-    description: '可选的目录 URI，用来收窄范围',
+    description: '可选的目录 URI（支持 ~ 别名），用来收窄范围',
   },
   limit: { type: 'integer', minimum: 1, default: DEFAULT_SEARCH_LIMIT, description: '最多返回条数' },
   level: { type: 'string', enum: LEVELS, description: '只看某一层级' },
