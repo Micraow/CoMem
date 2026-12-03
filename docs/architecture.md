@@ -744,7 +744,7 @@ summary: URI 规范与路径规范化规则
 
 画像的 L0 从全部事实条目按原顺序拼接，去掉条目标记与归档日期，在 256 字符内保留完整事实并标出省略。写入、索引重建和 `/content/abstract` 都使用同一规则，详情直接读当前正文，因此存量画像不必重写就能显示更新后的提要。完整带日期的事实仍以 L2 为准。这些操作不调用模型。
 
-**文件摘要的失效不写在文件头上。** `write` / `edit` 改动正文后，写入路径调 `SummaryService.markStale(父目录)`（`src/services/write-through.ts`）；基线摘要、生成输入 digest、待刷新计数与生成时的直接子项数存在索引的 `node.summary_baseline` / `node.summary_input_digest` / `node.summary_pending` / `node.summary_entries` 四列（§8.1）。是否立刻重算由 §9.3 的阈值判定，只记脏的目录等下一次改动再判定。
+**文件摘要的失效不写在文件头上。** `write` / `edit` 改动正文后，写入路径调 `SummaryService.markStale(父目录)`（`src/services/write-through.ts`）；基线摘要、生成输入 digest、待刷新计数与生成时的直接子项数存在索引的 `node.summary_baseline` / `node.summary_input_digest` / `node.summary_pending` / `node.summary_entries` 四列（§8.1）。是否立刻重算由 §9.3 的阈值判定，只记脏的目录等下一次改动再判定。`IndexObserver` 在写索引前先取旧行，写完只比较摘要输入相关的 `abstract` / `status` / `memoryType` / `contextType`；只改 `entity_refs`、`sources`、`updated_at` 这类元数据不会给父目录加脏计数。目录写入仍然每次都投递，因为子项列表本身可能变了。
 
 **边界：只有 Markdown 支持。** 代码、JSON、纯文本没有统一的 frontmatter 语法（`#` 在 Python 是注释，在 C 里是预处理指令），强行加会破坏原文。这类文件的摘要存在索引的 `node.abstract` 字段里，重建时重算。资源目录里文档占绝大多数，代码文件重算是可接受的成本，不为了统一而污染原文。
 
@@ -1629,10 +1629,12 @@ messages.jsonl”的空材料覆盖已生成的概览。
 
 **只增量失效，不全量重算。**
 
+`IndexObserver` 在覆盖索引前先读旧行，写完新行后判断这次写是否改变了父目录摘要的输入：普通文件的 `abstract` / `status` / `memoryType` / `contextType` 都没变时，不投递 `markStale`；目录写入、新文件、摘要字段或状态变化才投递。这个比较是**摘要输入**的比较，不是完整文件字节的比较——只改 `entity_refs`、`sources`、`updated_at` 或正文里不影响摘要的细节，不应该让整条祖先链重算。嵌入走另一条判据：`bodyDigest` 没变就不重新请求向量。
+
 ```
 写节点 N（或删除、移动）
-  → 算 N 的 L0 正文 digest
-  → 与索引里记录的一致？一致就到此为止（正文没变不传播）
+  → 比较 N 的摘要输入（abstract / status / memoryType / contextType）
+  → 一致？一致就到此为止（摘要输入没变不传播）
   → 变化了：
       P = parent(N)
       node.summary_pending += 1
@@ -1658,7 +1660,7 @@ messages.jsonl”的空材料覆盖已生成的概览。
 
 **摘要写入不反向触发失效。** `.abstract.md` / `.overview.md` 由 `MetadataFileStore` 直接原子写入；`IndexObserver` 只接收正文写入、删除与移动通知，不监听这两个元数据文件。摘要生成因此不会通过 observer 递归触发自己。
 
-**两个入口，语义不同。** `SummaryService.invalidate(nodeUri)` 先比较正文 digest 是否变化再传播（上面第 2 步）；`SummaryService.markStale(directoryUri)` 跳过比较，从这个目录本身开始传播。**已经知道内容确实变了的调用方必须用 `markStale`**：批量写入的顺序是「写文件 → 批量 `index.upsert` → 标脏」，等标脏被调用时索引里已经是新 digest，`invalidate` 的比较必然相等，整条传播链被静默跳过——文件写了、目录摘要停在旧内容，不报错也不失败。用错的另一种形态更彻底：`invalidate` 从 `node.parent()` 开始传播，把目录 URI 传给它时目标目录连一次判定都拿不到，第一次写入后该目录的摘要直接是 `null`（不是「停在旧内容」）。规则收在 `src/services/write-through.ts`：它的依赖类型是 `Pick<SummaryService, 'markStale'>`，实现里连 `invalidate` 都拿不到；`tests/integration/services/write-through.test.ts` 的替身也只实现 `markStale`，`markStale` 被换成 `invalidate` 时该用例的类型对不上。
+**两个入口，语义不同。** `SummaryService.invalidate(nodeUri)` 先比较正文 digest 是否变化再传播（上面第 2 步）；`SummaryService.markStale(directoryUri)` 跳过比较，从这个目录本身开始传播。**已经知道摘要输入确实变了的调用方必须用 `markStale`**：批量写入的顺序是「写文件 → 批量 `index.upsert` → 标脏」，等标脏被调用时索引里已经是新 digest，`invalidate` 的比较必然相等，整条传播链被静默跳过——文件写了、目录摘要停在旧内容，不报错也不失败。`IndexObserver` 是单文件写入的入口，它在 `markStale` 之前用自己的旧行/新行比较替代了 `invalidate` 的读盘比较。用错的另一种形态更彻底：`invalidate` 从 `node.parent()` 开始传播，把目录 URI 传给它时目标目录连一次判定都拿不到，第一次写入后该目录的摘要直接是 `null`（不是「停在旧内容」）。规则收在 `src/services/write-through.ts`：它的依赖类型是 `Pick<SummaryService, 'markStale'>`，实现里连 `invalidate` 都拿不到；`tests/integration/services/write-through.test.ts` 的替身也只实现 `markStale`，`markStale` 被换成 `invalidate` 时该用例的类型对不上。
 
 ## 10. 会话提交管线
 

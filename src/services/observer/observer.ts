@@ -7,20 +7,17 @@
  *
  * 1. **写检索索引**（`write.ts`）——不写检索看不到；
  * 2. **物化权限**（`permissions.ts`）——不物化则默认 deny，节点对所有人不可见；
- * 3. **摘要失效**（`summary.ts`）——正文变了，父目录摘要要重算。
+ * 3. **摘要失效**（`summary.ts`）——摘要输入变了，父目录摘要要重算。
  *
  * 两条后台链路也挂在这里：写失败的对账记录（`replay.ts`）与嵌入批次
  * （`embedding.ts`）。这个类只保留**编排**与需要跨文件汇合的可变状态（待完成的
  * 摘要 / 嵌入任务、嵌入队列），各步的实现都在同目录的模块里。
  *
- * 物化要在索引之后：`materializeNode` 从 `node` 表读 kind 决定链的起点。摘要失效
- * 必须在两者之后，且用 `markStale` 而不是 `invalidate`（原因见 `summary.ts`）：
- * 等它被调用时索引里已经是新的 `body_digest`，`invalidate` 的比较必然相等，整条
- * 传播链会被静默跳过。
+ * 物化要在索引之后；摘要失效用 `markStale`（原因见 `summary.ts`），投递前由
+ * `summaryInputChanged` 过滤只改元数据的写，避免祖先链假重算。
  *
- * `onNodeWritten` 再自己 try/catch 的目的不是兜底（`FileSystemService` 已经捕获
- * 了异常），而是让日志能定位到 URI——上层只有一个「观察者失败」的泛化消息，串不起
- * 是哪条路径。文件已经落盘，回滚反而丢数据；派生数据靠对账修复（§7）。
+ * `onNodeWritten` 自己 try/catch 是为了让日志定位到 URI；文件已落盘，派生数据靠
+ * 对账修复（§7）。
  */
 
 import { stableDigest } from '../../domain/node.js';
@@ -34,6 +31,7 @@ import { errorMessage } from '../../domain/errors.js';
 
 import type { IndexObserverDeps } from './ports.js';
 import { markSummaryStale } from './summary.js';
+import { summaryInputChanged } from './summary-changed.js';
 import { writeNodeIndex } from './write.js';
 
 /** 嵌入队列的合并窗口，毫秒。窗口的职责与 50 毫秒的来源见 `embedding.ts`。 */
@@ -114,6 +112,9 @@ export class IndexObserver implements NodeWriteObserver {
   }
 
   async #indexNode(uri: Uri, kind: 'file' | 'directory'): Promise<void> {
+    // `writeNodeIndex` 会把索引覆盖成新值，之后就无法回答“这次写是否改变了
+    // 目录摘要的输入”。先取旧行，写完后只比较摘要相关的列。
+    const previous = this.#ports.nodes.get(uri.toString());
     const record = await writeNodeIndex(this.#ports, uri, kind);
     if (record === null) {
       return;
@@ -124,14 +125,14 @@ export class IndexObserver implements NodeWriteObserver {
 
     // 嵌入是派生数据的派生（§7）：正文变了才重算，且推到锁释放之后（见
     // `summary.ts` 的「为什么延后」——嵌入要打网络，更不能在锁里做）。
-    if (kind === 'file') {
+    if (kind === 'file' && previous?.bodyDigest !== record.bodyDigest) {
       this.#scheduleEmbedding(uri, record.content);
     }
 
     // 摘要失效的目标是父目录：新增 / 修改一个子项（文件或目录）都会改变父目录的 L1
     // 输入。根节点没有父目录，但它自己的 L0 也不需要重算（没有上级摘要用它）。
     const parent = uri.parent();
-    if (parent !== null) {
+    if (parent !== null && summaryInputChanged(previous, record, kind)) {
       this.#scheduleSummaryInvalidation(parent);
     }
   }

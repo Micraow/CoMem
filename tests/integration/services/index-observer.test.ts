@@ -810,6 +810,51 @@ describe('IndexObserver 批量嵌入', () => {
       await local.close();
     }
   });
+
+  it('只改 entity_refs 不触发父目录摘要失效，也不重新嵌入', async () => {
+    const provider = createProvider();
+    const local = await createHarness({ embeddings: true, embedding: { provider, maxBatchSize: 8 } });
+    try {
+      const embeddings = new EmbeddingRepository({ db: local.db, logger: local.logger });
+      embeddings.ensureSchema(3, MODEL);
+      const uri = Uri.parse(`${ROOT}/memories/entities/same-entity.md`);
+      const write = async (ref: string): Promise<void> => {
+        await local.store.writeBytes(
+          uri,
+          Uint8Array.from(
+            Buffer.from(
+              [
+                '---',
+                'memory_type: entities',
+                'status: active',
+                'summary: 同一个实体。',
+                'entity_id: 11111111-1111-4111-8111-111111111111',
+                'entity_refs:',
+                `  - ${ref}`,
+                '---',
+                '',
+                '正文没有变化。',
+              ].join('\n'),
+              'utf8',
+            ),
+          ),
+        );
+        await local.observer.onNodeWritten(uri, 'file');
+        await local.observer.drain();
+      };
+
+      await write('22222222-2222-4222-8222-222222222222');
+      expect(provider.embed).toHaveBeenCalledTimes(1);
+
+      const stale = vi.spyOn(local.summary, 'markStale');
+      await write('33333333-3333-4333-8333-333333333333');
+
+      expect(stale).not.toHaveBeenCalled();
+      expect(provider.embed).toHaveBeenCalledTimes(1);
+    } finally {
+      await local.close();
+    }
+  });
 });
 
 /**
