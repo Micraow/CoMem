@@ -121,7 +121,7 @@ COMEM_IMAGE=ghcr.io/micraow/comem:vX.Y.Z docker compose pull
 COMEM_IMAGE=ghcr.io/micraow/comem:vX.Y.Z docker compose up -d
 ```
 
-把 `vX.Y.Z` 换成 [Releases](https://github.com/Micraow/CoMem/releases) 里的版本；
+把 `vX.Y.Z` 换成 [Tags](https://github.com/Micraow/CoMem/tags) 里的版本；
 `:latest` 跟随最新稳定 tag。改了源码、要用未发布版本时继续用 `docker compose build`。
 
 <details>

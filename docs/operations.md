@@ -772,6 +772,10 @@ CoMem 仓库是公开的，所以正常发布不需要额外容量规划。每�
 GitHub Packages 的免费额度限制；那种情况要么把包设为公开，要么把
 `docker save` 的 tar 挂到 GitHub Release，要么推自己的 registry。
 
+**第一次发布后检查包可见性。** GHCR 新建的包默认是 private；在仓库的
+`Packages` 页面打开 `comem`，把 visibility 改成 Public。保持 private 会占用
+Packages 配额，而且未登录的 `docker pull` 会失败。仓库公开不等于包自动公开。
+
 ```bash
 # 使用发布镜像（compose 的 comem 与 console 共用同一个镜像）
 COMEM_IMAGE=ghcr.io/micraow/comem:vX.Y.Z docker compose pull
