@@ -46,7 +46,12 @@ jobs:
           '
 
       - name: Install
-        run: pnpm install --frozen-lockfile
+        run: |
+          pnpm install --frozen-lockfile
+          # 控制台是独立包，root install 不会生成 web/.nuxt/tsconfig.json；
+          # tests/unit/web 与 tests/integration/mcp 会 import web/utils，缺它时
+          # Vite 解析 tsconfig 失败，整批 suite 收集不到。
+          pnpm install --frozen-lockfile --dir web
 
       # 不跑 `pnpm verify`：它包含 check:shape，而该检查在 master 上有 9 个既有的
       # 文件长度超限项。发布门禁只覆盖与镜像正确性直接相关的检查；形状检查继续在
