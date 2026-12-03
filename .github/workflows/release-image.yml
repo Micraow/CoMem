@@ -1,0 +1,118 @@
+name: Release image
+
+# 版本 tag 是唯一的发布入口。普通 push / PR 不构建镜像：这个仓库的质量门禁在本地
+# 跑（AGENTS.md §5），CI 只补「打包成可分发镜像」这一件本地不做的事。
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: release-image-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify tag
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          # 与 Dockerfile 的 PNPM_VERSION 保持一致；换版本时两处一起改。
+          version: 12.17.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Check tag matches package.json
+        run: |
+          node --input-type=module -e '
+            import { readFileSync } from "node:fs";
+            const pkg = JSON.parse(readFileSync("package.json", "utf8"));
+            const tag = process.env.GITHUB_REF_NAME.replace(/^v/, "");
+            if (pkg.version !== tag) {
+              console.error(`tag ${process.env.GITHUB_REF_NAME} 与 package.json version ${pkg.version} 不一致`);
+              process.exit(1);
+            }
+          '
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      # 不跑 `pnpm verify`：它包含 check:shape，而该检查在 master 上有 9 个既有的
+      # 文件长度超限项。发布门禁只覆盖与镜像正确性直接相关的检查；形状检查继续在
+      # 本地按 `docs/operations.md` 的基线处理，不把无关失败带进 tag。
+      - name: Checks
+        run: |
+          pnpm typecheck
+          pnpm lint
+          pnpm check:config
+          pnpm check:reachability
+          pnpm check:docs
+          pnpm test
+          pnpm test:integrations
+
+  image:
+    name: Build and push
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          # 仓库名大小写不能直接拼进镜像名：OCI / GHCR 的 repository 必须小写。
+          images: ghcr.io/micraow/comem
+          tags: |
+            type=semver,pattern=v{{version}}
+            type=semver,pattern=v{{major}}.{{minor}},enable=${{ !contains(github.ref_name, '-') }}
+            type=raw,value=latest,enable=${{ !contains(github.ref_name, '-') }}
+          labels: |
+            org.opencontainers.image.title=CoMem
+            org.opencontainers.image.description=面向 AI agent 的上下文记忆数据库
+            org.opencontainers.image.licenses=AGPL-3.0
+
+      - name: Build core image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          # 与 `docker build .` 的默认目标一致：核心镜像，不含本地推理。
+          target: runtime
+          # 目前只发布 amd64。arm64 需要 QEMU 下跑 Nuxt 构建，时间会翻倍；
+          # 需要时再单独加一个 job，不要把 release 的反馈时间拖到十几分钟。
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Summary
+        run: |
+          {
+            echo "### CoMem image"
+            echo
+            echo '```'
+            echo "docker pull ghcr.io/micraow/comem:${{ github.ref_name }}"
+            echo '```'
+            echo
+            echo "标签：\`${{ steps.meta.outputs.version }}\`，同时更新 \`:latest\`（预发布 tag 除外）。"
+          } >> "$GITHUB_STEP_SUMMARY"

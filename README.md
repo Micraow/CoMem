@@ -111,6 +111,19 @@ curl http://127.0.0.1:18080/health     # {"status":"ok",...}
 
 打开浏览器访问 **http://127.0.0.1:18080**，就是控制台。
 
+**不本地构建、直接用发布镜像。** 版本 tag 的 CI 会把核心镜像推到
+`ghcr.io/micraow/comem`。仓库是公开的，公共镜像的存储与拉取流量不额外计费；
+本地推理镜像不发布，仍按下面的 `--profile inference` 在目标机构建。
+
+```bash
+cp config.example.yaml config.yaml
+COMEM_IMAGE=ghcr.io/micraow/comem:vX.Y.Z docker compose pull
+COMEM_IMAGE=ghcr.io/micraow/comem:vX.Y.Z docker compose up -d
+```
+
+把 `vX.Y.Z` 换成 [Releases](https://github.com/Micraow/CoMem/releases) 里的版本；
+`:latest` 跟随最新稳定 tag。改了源码、要用未发布版本时继续用 `docker compose build`。
+
 <details>
 <summary><strong>需要容器内本地推理（embedding / rerank 不依赖外部 API）？</strong></summary>
 

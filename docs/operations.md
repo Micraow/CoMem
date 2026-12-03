@@ -758,6 +758,40 @@ Python 3.12 解释器（32 MB）、`llama-cpp-python` venv（358 MB）。**后�
 （`-DGGML_NATIVE=ON`），编译机与运行机同一台时性能最优。CI 构建再分发到别的机器
 必须打开可移植开关，见「可移植构建」。
 
+### 发布镜像（GHCR）
+
+推送 `vX.Y.Z` 形式的 tag 会触发 [`.github/workflows/release-image.yml`](../.github/workflows/release-image.yml)：
+先跑 `typecheck` / `lint` / 配置自检 / 可达性 / 文档引用 / 单元与集成测试，再构建
+`target: runtime`（核心镜像）并推到 `ghcr.io/micraow/comem`。发布标签是
+`vX.Y.Z`、`vX.Y` 和 `latest`；预发布 tag（带 `-`）不更新 `latest`。`package.json`
+的 `version` 必须与 tag 去掉 `v` 后一致。
+
+**存储与分发：** GitHub Container Registry 对**公开仓库的公开镜像**免存储费和流量费。
+CoMem 仓库是公开的，所以正常发布不需要额外容量规划。每个 tag 的镜像层在 registry
+里按 digest 去重，`latest` 与 `X.Y` 指向同一批层时不重复计费。私有 fork 才受
+GitHub Packages 的免费额度限制；那种情况要么把包设为公开，要么把
+`docker save` 的 tar 挂到 GitHub Release，要么推自己的 registry。
+
+```bash
+# 使用发布镜像（compose 的 comem 与 console 共用同一个镜像）
+COMEM_IMAGE=ghcr.io/micraow/comem:vX.Y.Z docker compose pull
+COMEM_IMAGE=ghcr.io/micraow/comem:vX.Y.Z docker compose up -d
+
+# 只跑后端
+docker pull ghcr.io/micraow/comem:vX.Y.Z
+docker run -d --name comem -p 127.0.0.1:1933:1933 \
+  -v comem-data:/var/lib/comem \
+  -v "$PWD/config.yaml:/etc/comem/config.yaml:ro" \
+  ghcr.io/micraow/comem:vX.Y.Z
+```
+
+本地推理镜像（`inference-runtime`）不发布：它按构建机 CPU 指令集编译，体积也大
+（932 MB），继续在目标机上用 `docker compose --profile inference build`。
+
+**首次推送报 403。** 检查仓库 `Settings → Actions → General → Workflow permissions`
+是否为 “Read and write permissions”；workflow 已经声明 `packages: write`，但组织级
+策略可以把它压回只读。
+
 ### 阶段划分
 
 | 阶段 | 基础镜像 | 职责 | 缓存键 |

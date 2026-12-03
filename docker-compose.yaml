@@ -38,7 +38,10 @@ services:
         # 0 = 按构建机 CPU 指令集编译（默认，在目标机上 build）
         # 1 = 多 ISA 变体（CI 构建后分发到不同 CPU 必须用这个）
         COMEM_PORTABLE_CPU: "${COMEM_PORTABLE_CPU:-0}"
-    image: "comem:${COMEM_TAG:-local}"
+    # 本地构建默认用 comem:local；使用 GHCR 发布镜像时设置
+    #   COMEM_IMAGE=ghcr.io/micraow/comem:latest docker compose pull
+    # `docker compose build` 仍然会构建本地镜像，不受 COMEM_IMAGE 影响。
+    image: "${COMEM_IMAGE:-comem:${COMEM_TAG:-local}}"
     init: true
     restart: unless-stopped
     environment:
@@ -71,7 +74,7 @@ services:
 
   # 控制台：同一个镜像，换一个命令起 Nitro 的 SPA server。
   console:
-    image: "comem:${COMEM_TAG:-local}"
+    image: "${COMEM_IMAGE:-comem:${COMEM_TAG:-local}}"
     init: true
     restart: unless-stopped
     command: ["node", "web/.output/server/index.mjs"]
